@@ -1,5 +1,7 @@
-param([switch]$RebuildPosePanel, [switch]$MaterialsOnly, [switch]$MeshesOnly, [switch]$FollowerOnly, [switch]$SprayOnly, [switch]$WaterOnly)
-if ($WaterOnly -and ($SprayOnly -or $MaterialsOnly -or $MeshesOnly -or $FollowerOnly -or $RebuildPosePanel)) { throw 'Use -WaterOnly by itself.' }
+param([switch]$RebuildPosePanel, [switch]$MaterialsOnly, [switch]$MeshesOnly, [switch]$FollowerOnly, [switch]$SprayOnly, [switch]$RabbitOnly, [switch]$HorizonOnly, [switch]$WaterOnly)
+if ($WaterOnly -and ($HorizonOnly -or $RabbitOnly -or $SprayOnly -or $MaterialsOnly -or $MeshesOnly -or $FollowerOnly -or $RebuildPosePanel)) { throw 'Use -WaterOnly by itself.' }
+if ($HorizonOnly -and ($RabbitOnly -or $SprayOnly -or $MaterialsOnly -or $MeshesOnly -or $FollowerOnly -or $RebuildPosePanel)) { throw 'Use -HorizonOnly by itself.' }
+if ($RabbitOnly -and ($SprayOnly -or $MaterialsOnly -or $MeshesOnly -or $FollowerOnly -or $RebuildPosePanel)) { throw 'Use -RabbitOnly by itself.' }
 if ($SprayOnly -and ($MaterialsOnly -or $MeshesOnly -or $FollowerOnly -or $RebuildPosePanel)) { throw 'Use -SprayOnly by itself to preserve the existing panel.' }
 if ($FollowerOnly -and ($MaterialsOnly -or $MeshesOnly -or $RebuildPosePanel)) { throw 'Use -FollowerOnly by itself.' }
 if ($MeshesOnly -and ($MaterialsOnly -or $RebuildPosePanel)) { throw '-MeshesOnly cannot rebuild materials or the panel.' }
@@ -13,6 +15,8 @@ if ($MaterialsOnly) { $authorArgs += '-CoastMaterialsOnly' }
 if ($MeshesOnly) { $authorArgs += '-CoastMeshesOnly' }
 if ($FollowerOnly) { $authorArgs += '-CoastFollowerOnly' }
 if ($SprayOnly) { $authorArgs += '-CoastSprayOnly' }
+if ($RabbitOnly) { $authorArgs += '-CoastRabbitOnly' }
+if ($HorizonOnly) { $authorArgs += '-CoastHorizonOnly' }
 if ($WaterOnly) { $authorArgs += '-CoastWaterOnly' }
 & $ueCmd @authorArgs | Select-String -Pattern 'Error:|Warning:|executed successfully|COMPLETED|COAST_CONTENT_SAVED|Success -'
 if ($LASTEXITCODE -ne 0 -or !(Select-String -LiteralPath $buildLog -SimpleMatch 'COAST_CONTENT_SAVED' -Quiet)) {

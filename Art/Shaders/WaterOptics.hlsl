@@ -3,6 +3,7 @@
 // Radiance.rgb is reflected light, .a is focused irradiance before tint.
 Radiance = 0.;
 FabricUV = UV;
+JuicePath = 0.;
 float2 u = ddx(UV), v = ddy(UV);
 float3 dx = ddx(Rest), dy = ddy(Rest);
 bool sprayed = abs(Coat.z - 3.) < .5;
@@ -34,6 +35,14 @@ float NoL = saturate(dot(N,L));
 // Clamp at grazing angles to keep the lookup inside the local patch.
 const float eta = 1./1.333;
 float3 ray = refract(-V,N,eta);
+// Effective two-way distance in cm through a clear, lightly pigmented cap.
+// Small trails keep their colour at subpixel widths. The sky reflection
+// occurs on the outer interface and is not filtered through the liquid.
+if (sprayed && Coat.w > 0.)
+{
+    float depth = max(h * radius, .15 * Coat.y);
+    JuicePath = depth * coverage * Coat.w * (1. / max(.48,-ray.z) + 1. / max(.54, L.z));
+}
 float2 bend = V.xy/max(.38,V.z) + ray.xy/max(.38,-ray.z);
 float2 shift = clamp(bend,-.72,.72) * (h * coverage * smoothstep(0.,.35,NoV));
 float2 cm = radius * shift;
@@ -81,6 +90,14 @@ float glint = (.019/variance) * exp(-nh2/variance) + .094*exp(-nh2/(variance+.03
 float pool = 1. - smoothstep(.13,.48,rise);
 Radiance.rgb = coverage * (sky + SunEnergy.rgb*glint*smoothstep(0.,.24,NoL)*incidence)
              * (1. - .69*pool);
+if (JuicePath > 0.)
+{
+    // A reflection along the curved liquid-air boundary, including the side
+    // facing away from direct sun. Keep highlights neutral over the tint.
+    float strip = exp(-112.*(reflected.z-.14)*(reflected.z-.14));
+    Radiance.rgb += coverage * visible * smoothstep(.035,.45,r2) *
+        (sky*.21 + (.065+.88*fresnel)*strip*float3(.86,.94,1.));
+}
 float rim = smoothstep(.62,1.,r2);
 float loss = .085 + .46*rim + .17*NoL + .28*fresnel;
 return float4(under, 1. - coverage*lerp(min(.75,loss),.135,pool));

@@ -4,6 +4,7 @@
 float4 best = float4(0.,0.,0.,0.);
 // Vector from the local centreline in rest space and the lens radius in cm.
 Splash = 0.;
+Undercoat = 0.;
 if (Count < .5) return best;
 float3 P = Rest;
 float3 N = normalize(RestN + 1.e-7);
@@ -16,7 +17,7 @@ float bubble = length(frac(float2(P.x*.72+P.y*.68,P.z)*3.45)-.5);
 float suds = exp(-60.*abs(bubble-.38));
 float edgeAA = clamp(length(fwidth(P))*.38,.027,.29);
 [loop]
-for (int i=0;i<min(56,int(Count+.5));i++)
+for (int i=0;i<int(Count+.5);i++)
 {
     float4 source = Impacts.Load(int3(i,0,0));
     float3 delta = P-source.xyz;
@@ -24,7 +25,10 @@ for (int i=0;i<min(56,int(Count+.5));i++)
     float maxDist = tangent.w+source.w*2.8;
     if (dot(delta,delta)>maxDist*maxDist) continue;
     float4 state = Impacts.Load(int3(i,2,0));
-    float kind = state.x;
+    // Juice (5) shares the water lens (3). In that branch the fourth
+    // channel identifies the liquid at this pixel, independent of UI state.
+    bool juice = state.x > 4.5;
+    float kind = juice ? 3. : state.x;
     float r = source.w;
     float3 axis = tangent.xyz;
     float speed = max(.001,length(axis));
@@ -74,11 +78,23 @@ for (int i=0;i<min(56,int(Count+.5));i++)
         bool sourcePool = pool<dribble;
         h *= sourcePool ? .44 : .74;
         alpha *= sourcePool ? smoothstep(0.,.83,hill) : .87+.13*hill;
+        if (juice)
+        {
+            // As the liquid runs off, leave a thin, irregular wet track
+            // behind the meniscus. Other materials do not drain this one.
+            float drain = smoothstep(.24,2.85,state.y);
+            float residue = sourcePool ? .18 : lerp(.34,1.,smoothstep(.14,.95,t));
+            alpha *= lerp(1.,residue,drain);
+        }
         if (alpha>.001 && (best.z!=kind || h*alpha>best.y))
         {
+            if (best.z!=kind) Undercoat=best;
             float radius = sourcePool ? r : width;
             Splash = float4((sourcePool ? delta : offset)/max(.01,radius),radius);
-            best = float4(alpha,h*alpha,kind,hill);
+            // The shallow puddle drains into a slightly thicker leading drop.
+            float density = sourcePool ? lerp(.76,.32,smoothstep(.05,1.5,state.y)) :
+                lerp(.79,1.,smoothstep(.69,1.,t));
+            best = float4(alpha,h*alpha,kind,juice ? density : 0.);
         }
         continue;
     }

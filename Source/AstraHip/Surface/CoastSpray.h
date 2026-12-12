@@ -22,8 +22,10 @@ public:
     bool IsSelected(FName Name) const;
     void Burst();
     void SetAim(bool Held, const FVector& Origin, const FVector& Direction);
+    bool PickBody(const FVector& Origin, const FVector& Direction, FVector& OutRest);
     void Clear();
     int32 Deposits() const { return Marks.Num(); }
+    int32 Deposits(FName Medium) const;
     int32 InFlight() const { return Jets.Num(); }
     float Clock() const { return Seconds; }
     int32 TotalHits() const { return Hits; }
@@ -55,7 +57,7 @@ private:
         TArray<FMatrix44f> Pose;
     };
     FTarget Cache[2];
-    bool Cast(FVector Origin,FVector Ray,FJet& Jet);
+    bool Cast(FVector Origin,FVector Ray,FJet& Jet,bool bBodyOnly=false);
     void Emit();
     void Deposit(const FJet& Jet);
     void Upload();

@@ -24,6 +24,15 @@ features = {
     'Dark': ((.009,.004,.003),.344,.29),
 }
 body_slots = ('Skin','Swim','Trim',*features)
+mascot = {
+    'Plush': ((.845,.751,.641),.79,.28),
+    'Blush': ((.916,.334,.356),.76,.28),
+    'Cocoa': ((.044,.014,.008),.66,.23),
+    'Glass': ((.018,.008,.011),.15,.46),
+    'Gleam': ((1.,.949,.85),.24,.25),
+    'Berry': ((.604,.071,.094),.48,.29),
+    'Ribbon': ((.007,.245,.255),.54,.31),
+}
 
 
 def set_props(obj, **props):
@@ -39,8 +48,12 @@ def save(obj):
 
 def upload(path, folder, name, options=None):
     target = folder + '/' + name
-    sha = hashlib.sha256(path.read_bytes()).hexdigest()
     old = assets.load_asset(target) if assets.does_asset_exist(target) else None
+    # The mascot FBX is generated locally. A clean checkout already has the
+    # finished skeletal mesh, morph targets and skeleton in Content.
+    if name=='SK_Rabbit' and not path.is_file() and old:
+        return old
+    sha = hashlib.sha256(path.read_bytes()).hexdigest()
     if old and assets.get_metadata_tag(old, 'CoastSource') == sha:
         if not options or old.get_editor_property("skeleton"):
             return old
@@ -49,6 +62,10 @@ def upload(path, folder, name, options=None):
                      replace_existing_settings=True, save=False)
     if options:
         set_props(task, options=options, factory=u.FbxFactory())
+        # Atomic FBX reimport reads the asset's old settings, even with a
+        # configured task. Upgrade the original rigid mask in place.
+        if old and name=='SK_Rabbit':
+            set_props(old.get_editor_property('asset_import_data'), import_morph_targets=True)
     tools.import_asset_tasks([task])
     obj = assets.load_asset(target)
     if not obj:
@@ -66,7 +83,7 @@ def mesh(name, skeleton=None):
         set_props(opts, skeleton=skeleton)
     data = opts.get_editor_property('skeletal_mesh_import_data')
     set_props(data, convert_scene=False, convert_scene_unit=False, force_front_x_axis=False,
-              import_meshes_in_bone_hierarchy=True, import_morph_targets=False,
+              import_meshes_in_bone_hierarchy=True, import_morph_targets=(name=='Rabbit'),
               normal_import_method=u.FBXNormalImportMethod.FBXNIM_IMPORT_NORMALS,
               update_skeleton_reference_pose=skeleton is None, use_t0_as_ref_pose=False)
     sk = upload(root / 'Art' / 'Figure' / (name+'.fbx'), figure_path, 'SK_'+name, opts)
@@ -79,19 +96,25 @@ def mesh(name, skeleton=None):
     for slot in slots:
         label = str(slot.get_editor_property('material_slot_name'))
         imported = str(slot.get_editor_property('imported_material_slot_name'))
-        u.log(f'{name} slot {label}/{imported} was {slot.get_editor_property("material_interface")}')
         if imported in materials:
             label = imported
         names.append(label)
         if label not in materials:
             raise RuntimeError(f'Unexpected material {label} on {name}, imported {imported}')
         assigned.append(set_props(slot.copy(),material_interface=materials[label],material_slot_name=label))
-    assert set(names) == (set(body_slots) if skeleton else {'Skin', 'Swim', 'Trim'}), names
+    expected = {'Figure':{'Skin','Swim','Trim'},'Guide':set(body_slots),'Rabbit':set(mascot)}
+    assert set(names)==expected[name], names
     set_props(sk, materials=assigned)
     assert all(slot.get_editor_property('material_interface')==materials[str(slot.get_editor_property('material_slot_name'))]
                for slot in sk.get_editor_property('materials'))
-    if not skeleton:
+    if name!='Rabbit':
         u.SkeletalMeshEditorSubsystem.set_allow_cpu_access(sk, True)
+    else:
+        targets = [item.get_name() for item in sk.get_editor_property('morph_targets')]
+        u.log('Rabbit bends '+str(targets))
+        if len(targets)!=16:
+            raise RuntimeError('Expected 16 rabbit ear shapes')
+    if not skeleton:
         save(shared)
     save(sk)
     report[name] = dict(mesh=sk.get_path_name(), skeleton=shared.get_path_name(), slots=names)
@@ -161,7 +184,7 @@ def water(rest,rest_n,uv,film=None):
     data = node('TextureObjectParameter',-2740,1210,parameter_name='ImpactBuffer',
                 texture=textures['MicroHeight'],sampler_type=u.MaterialSamplerType.SAMPLERTYPE_MASKS)
     count = value('ImpactCount',0.,-2740,1510)
-    layer = shader('Rest-space contact film',4,code('Impact'),-2220,1180,extra={'Splash':4},
+    layer = shader('Rest-space contact film',4,code('Impact'),-2220,1180,extra={'Splash':4,'Undercoat':4},
                    Rest=rest,RestN=rest_n,Impacts=data,Count=count)
     direction = node('VectorParameter',-2220,1670,parameter_name='WaterSunDirection',
                      default_value=u.LinearColor(.547,-.567,.616,1))
@@ -173,7 +196,7 @@ def water(rest,rest_n,uv,film=None):
     else:
         bead = (film,'Bead')
     bed = shader('Water lens and sunlight footprint',4,code('WaterOptics'),-1530,930,
-                 extra={'Radiance':4,'FabricUV':2},Rest=rest,UV=uv,Film=film,Bead=bead,
+                 extra={'Radiance':4,'FabricUV':2,'JuicePath':1},Rest=rest,UV=uv,Film=film,Bead=bead,
                  Coat=layer,Splash=(layer,'Splash'),Eye=node('CameraVectorWS',-2210,580),
                  SunDirection=direction,SunEnergy=energy,Sky=tex('Horizon',-2220,2260),
                  Focus=value('WaterFocus',1.,-2220,2620))
@@ -183,12 +206,13 @@ def water(rest,rest_n,uv,film=None):
 def coat(rest,uv,optics,base,normal,rough,spec):
     layer,bed,energy = optics
     pin(shader('Surface coverage',3,code('CoatColor'),-358,-672,
-               Coat=layer,Color=base,Bed=bed),'BASE_COLOR')
+               Coat=layer,Undercoat=(layer,'Undercoat'),Color=base,Bed=bed,PathCm=(bed,'JuicePath')),'BASE_COLOR')
     pin(shader('Water reflection and focused sunlight',3,
-               'return Light.rgb + Light.a * Sun.rgb * (.56 * Color + .032);',
-               -415,1030,Light=(bed,'Radiance'),Sun=energy,Color=base),'EMISSIVE_COLOR')
+               'float3 lightFilter=exp(-float3(.13,.63,8.5)*PathCm);\n'
+               'return Light.rgb + Light.a * Sun.rgb * (.56 * Color + .032) * lightFilter;',
+               -415,1030,Light=(bed,'Radiance'),Sun=energy,Color=base,PathCm=(bed,'JuicePath')),'EMISSIVE_COLOR')
     pin(shader('Surface height gradient',3,code('CoatNormal'),-359,422,
-               Coat=layer,BaseN=normal,Rest=rest,UV=uv),'NORMAL')
+               Coat=layer,Undercoat=(layer,'Undercoat'),BaseN=normal,Rest=rest,UV=uv),'NORMAL')
     pin(shader('Deposit roughness',1,
                'float k=Coat.z; return lerp(R,k<.5?.81:k<1.5?.285:k<2.5?.44:k<3.5?.24:.16,Coat.x);',
                -320,70,Coat=layer,R=rough),'ROUGHNESS')
@@ -257,15 +281,21 @@ def surface(name):
                   translucency_lighting_mode=u.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING,
                   translucency_pass=u.MaterialTranslucencyPass.MTP_AFTER_DOF,
                   refraction_method=u.RefractionMode.RM_INDEX_OF_REFRACTION)
-        pin(solid(.085,.16,.18,-420),'BASE_COLOR')
+        # UV.x holds the medium per stream and per splash bead, including
+        # particles still in flight after changing the selected tool.
+        uv = node('TextureCoordinate',-1190,-320)
+        pin(shader('Clear liquid tint',3,'return UV.x>4.5?float3(.41,.231,.002):float3(.085,.16,.18);',
+                   -411,-420,UV=uv),'BASE_COLOR')
         pin(scalar(.06,-200),'ROUGHNESS')
         pin(scalar(.26,-20),'SPECULAR')
         fresnel = node('Fresnel',-821,165,exponent=3.,base_reflect_fraction=.22)
-        pin(fresnel,'OPACITY')
+        pin(shader('Liquid opacity',1,'return UV.x>4.5?lerp(.32,.78,F):F;',-411,153,UV=uv,F=fresnel),'OPACITY')
         pin(shader('Reflected sky on the jet',3,
                    'float3 env = lerp(float3(.16,.21,.26),float3(.74,1.,1.22),smoothstep(-.82,.44,R.z));\n'
-                   'return env*(.42+F) + float3(.76,.85,.92)*exp(-31.*R.z*R.z);',
-                   -411,372,R=node('ReflectionVectorWS',-840,480),F=fresnel),'EMISSIVE_COLOR')
+                   'float3 glint = float3(.76,.85,.92)*exp(-31.*R.z*R.z);\n'
+                   'if (UV.x>4.5) return env*F*.37 + float3(1.15,.64,.003)*(.94-.69*F) + glint*.67;\n'
+                   'return env*(.42+F)+glint;',
+                   -411,372,R=node('ReflectionVectorWS',-840,480),F=fresnel,UV=uv),'EMISSIVE_COLOR')
         pin(scalar(1.014,650),'REFRACTION')
     elif name=='Spray':
         set_props(active,two_sided=True)
@@ -276,6 +306,27 @@ def surface(name):
         pin(shader('Spray finish',1,'return UV.x<.5?.84:UV.x<1.5?.293:UV.x<2.5?.42:UV.x<3.5?.088:.2;',
                    -742,117,UV=uv),'ROUGHNESS')
         pin(scalar(.36,335),'SPECULAR')
+    elif name in mascot:
+        color,rough,spec = mascot[name]
+        set_props(active,used_with_skeletal_mesh=True)
+        if name in ('Plush','Blush'):
+            set_props(active,shading_model=u.MaterialShadingModel.MSM_CLOTH,used_with_morph_targets=True)
+            uv = node('TextureCoordinate',-1410,-175)
+            fiber = shader('Groomed microplush',4,code('Plush'),-1040,-185,
+                           UV=uv,Pile=tex('Plush',-1450,70))
+            rgb = ','.join(str(c) for c in color)
+            pin(shader('Dyed fiber',3,f'return float3({rgb})*Fiber.w;',-622,-371,Fiber=fiber),'BASE_COLOR')
+            pin(shader('Pile normal',3,'return Fiber.xyz;',-622,74,Fiber=fiber),'NORMAL')
+            pin(shader('Velour roughness',1,f'return {rough}+.095*(.86-Fiber.w);',
+                       -622,-129,Fiber=fiber),'ROUGHNESS')
+            # UE hides MP_CustomData0 from Python. Cloth's default weight is 1.
+            pin(solid(*(c*.155 for c in color),391),'SUBSURFACE_COLOR')
+        else:
+            pin(solid(*color,-140),'BASE_COLOR')
+            pin(scalar(rough,90),'ROUGHNESS')
+            if name=='Gleam':
+                pin(solid(.51,.48,.42,379),'EMISSIVE_COLOR')
+        pin(scalar(spec,215),'SPECULAR')
     elif name in features:
         color,rough,spec = features[name]
         pin(solid(*color,-140),'BASE_COLOR')
@@ -305,15 +356,24 @@ def bake():
     meshes_only = 'CoastMeshesOnly' in u.SystemLibrary.get_command_line()
     if meshes_only:
         materials = {name:assets.load_asset(surface_path+'/M_'+name)
-                     for name in body_slots}
+                     for name in (*body_slots,*mascot)}
         if not all(materials.values()):
             raise RuntimeError('Missing stage materials')
         rig = mesh('Figure')
         mesh('Guide',rig)
+        mesh('Rabbit',rig)
         validate_rig(False)
         return
     follower_only = 'CoastFollowerOnly' in u.SystemLibrary.get_command_line()
+    rabbit_only = 'CoastRabbitOnly' in u.SystemLibrary.get_command_line()
     textures = {}
+    if 'CoastHorizonOnly' in u.SystemLibrary.get_command_line():
+        textures['Horizon'] = assets.load_asset(texture_path+'/T_Horizon')
+        if not textures['Horizon']:
+            raise RuntimeError('Missing panorama texture')
+        surface('Horizon')
+        u.log('COAST_CONTENT_SAVED horizon')
+        return
     water_only = 'CoastWaterOnly' in u.SystemLibrary.get_command_line()
     if water_only or 'CoastSprayOnly' in u.SystemLibrary.get_command_line():
         textures = {key:assets.load_asset(texture_path+'/T_'+key) for key in ('Dermis','MicroHeight','Weave','Horizon')}
@@ -322,9 +382,16 @@ def bake():
             u.log('COAST_CONTENT_SAVED water')
             return
         materials['Spray'] = surface('Spray')
+        follower = assets.load_asset(figure_path+'/SK_Guide')
+        u.SkeletalMeshEditorSubsystem.set_allow_cpu_access(follower,True)
+        save(follower)
+        if not u.CoastAuthor.save_controls():
+            raise RuntimeError('Could not save the material selection controls')
         u.log('COAST_CONTENT_SAVED spray')
         return
-    keys = ('Dermis','MicroHeight','Horizon') if follower_only else ('Dermis','MicroHeight','Weave','Sand','Horizon')
+    keys = ('Dermis','MicroHeight','Horizon') if follower_only else ('Dermis','MicroHeight','Weave','Sand','Horizon','Plush')
+    if rabbit_only:
+        keys = ('Plush',)
     for key in keys:
         name = 'T_'+key
         tex_obj = upload(root/'Art'/'Surfaces'/(name+'.png'),texture_path,name)
@@ -334,11 +401,15 @@ def bake():
                   power_of_two_mode=u.TexturePowerOfTwoSetting.STRETCH_TO_POWER_OF_TWO)
         save(tex_obj)
         textures[key] = tex_obj
-    if follower_only:
-        materials = {key:surface(key) for key in ('Skin',*features)}
-        materials.update({key:assets.load_asset(surface_path+'/M_'+key) for key in ('Swim','Trim')})
+    if follower_only or rabbit_only:
         rig = assets.load_asset(figure_path+'/SK_Figure').get_editor_property('skeleton')
-        mesh('Guide',rig)
+        if rabbit_only:
+            materials = {key:surface(key) for key in mascot}
+            mesh('Rabbit',rig)
+        else:
+            materials = {key:surface(key) for key in ('Skin',*features)}
+            materials.update({key:assets.load_asset(surface_path+'/M_'+key) for key in ('Swim','Trim')})
+            mesh('Guide',rig)
         validate_rig(False)
         # Refresh the saved stage's old single override, preserving unrelated level edits.
         level = base+'/Beach'
@@ -348,7 +419,7 @@ def bake():
         if len(stages)!=1 or not stages[0].assemble() or not u.EditorLoadingAndSavingUtils.save_map(world,level):
             raise RuntimeError('Could not update the follower on Beach')
         return
-    materials = {key:surface(key) for key in (*body_slots,'Shore','Horizon','Spray','WaterJet')}
+    materials = {key:surface(key) for key in (*body_slots,*mascot,'Shore','Horizon','Spray','WaterJet')}
     report['materials'] = [m.get_path_name() for m in materials.values()]
     if 'CoastMaterialsOnly' in u.SystemLibrary.get_command_line():
         u.log('COAST_CONTENT_SAVED materials')
@@ -357,6 +428,7 @@ def bake():
         raise RuntimeError('Widget Blueprint generation failed')
     rig = mesh('Figure')
     mesh('Guide',rig)
+    mesh('Rabbit',rig)
     validate_rig(True)
 
 

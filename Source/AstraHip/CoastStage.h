@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Motion/CoastEars.h"
 #include "CoastStage.generated.h"
 
 class UCameraComponent;
@@ -24,6 +25,7 @@ public:
     UFUNCTION(BlueprintCallable, CallInEditor, Category="Coast")
     bool Assemble();
     virtual void BeginPlay() override;
+    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
     virtual void Tick(float DeltaSeconds) override;
 
     void Action(FName Name);
@@ -33,11 +35,16 @@ public:
     void Orbit(float Dx, float Dy);
     void Zoom(float Steps);
     float Coverage() const;
+    bool PressAt(const FVector& Origin, const FVector& Ray);
+    bool PressSide(int32 Sign);
+    void ReleasePad();
     float Elapsed() const { return Time; }
     bool IsReady() const { return bRunning; }
+    double EarBend(int32 Index) const { return Ears.Deflection(Index); }
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<USkeletalMeshComponent> Figure;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<USkeletalMeshComponent> Guide;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<USkeletalMeshComponent> Rabbit;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UCameraComponent> Lens;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UDeformableSolverComponent> Solver;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UCoastFleshComponent> Tissue;
@@ -53,6 +60,10 @@ private:
     void ApplyView();
     void ApplySurface();
     void RefreshPose();
+    void HeadUpdated();
+    FCoastEars Ears;
+    FDelegateHandle HeadHandle;
+    float EarDt = 0.f;
     UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Skin;
     UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Panorama;
     FName Pose = TEXT("Stand");
@@ -68,6 +79,8 @@ private:
     float Magnification = 1.f;
     bool bFull = false;
     bool bGuide = true;
+    bool bMask = true;
+    bool bPortrait = false;
     bool bEvolve = true;
     bool bPaused = false;
     bool bRunning = false;

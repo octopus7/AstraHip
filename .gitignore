@@ -7,3 +7,10 @@ Saved/
 *.slnx
 *.blend1
 __pycache__/
+
+# Local exchange meshes, generated previews and captures
+*.glb
+*.mp4
+*.mov
+Art/Figure/Rabbit.fbx
+Art/Studies/Rabbit.png

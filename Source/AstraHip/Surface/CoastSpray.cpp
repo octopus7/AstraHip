@@ -15,19 +15,27 @@
 
 namespace
 {
-    constexpr int32 Capacity = 56;
-    struct FMedium
+    // Four successive pours can be present at once. Retain the original
+    // single-material footprint budget without evicting other materials.
+    constexpr int32 PerMedium = 56;
+    constexpr int32 Capacity = 160;
+    enum ESprayKind : int32 { Sand, Mud, Foam, ClearWater, Milk, Juice };
+    const FName MediumNames[] = {TEXT("Sand"),TEXT("Mud"),TEXT("Foam"),TEXT("Water"),TEXT("Milk"),TEXT("Juice")};
+    struct FTransport
     {
-        FName Id;
         float Interval, Radius, Spread, Duration, Life, Distance, Viscosity;
     };
-    const FMedium Media[] = {
-        {TEXT("Sand"), .051f, 1.40f, 3.6f, .29f, 17.f, 1.25f, .46f},
-        {TEXT("Mud"),  .061f, 1.83f, 3.2f, .27f, 26.f, 4.6f, 4.5f},
-        {TEXT("Foam"), .065f, 2.18f, 2.9f, .34f, 13.f, 3.8f, 5.0f},
-        {TEXT("Water"),.034f, 1.41f, 2.8f, .22f, 5.6f, 18.f, 1.14f},
-        {TEXT("Milk"), .046f, 1.08f, .42f, .265f, 28.f, 12.6f, 5.7f},
+    constexpr FTransport WaterFlow{.034f, 1.41f, 2.8f, .22f, 5.6f, 18.f, 1.14f};
+    constexpr FTransport Media[] = {
+        {.051f, 1.40f, 3.6f, .29f, 17.f, 1.25f, .46f},
+        {.061f, 1.83f, 3.2f, .27f, 26.f, 4.6f, 4.5f},
+        {.065f, 2.18f, 2.9f, .34f, 13.f, 3.8f, 5.0f},
+        WaterFlow,
+        {.046f, 1.08f, .42f, .265f, 28.f, 12.6f, 5.7f},
+        WaterFlow
     };
+    static_assert(UE_ARRAY_COUNT(Media)==UE_ARRAY_COUNT(MediumNames));
+    constexpr bool IsClearLiquid(int32 Id) { return Id==ClearWater || Id==Juice; }
 
     // A small dynamic triangle batch for the airborne stream, granular spray
     // and secondary droplets. The attached layer is rendered on the skin itself.
@@ -177,12 +185,19 @@ void UCoastSpray::SyncLighting()
 void UCoastSpray::Select(FName Name)
 {
     for (int32 I=0;I<UE_ARRAY_COUNT(Media);++I)
-        if (Name==Media[I].Id) Kind=I;
+        if (Name==MediumNames[I]) Kind=I;
 }
 
 bool UCoastSpray::IsSelected(FName Name) const
 {
-    return Media[Kind].Id==Name;
+    return MediumNames[Kind]==Name;
+}
+
+int32 UCoastSpray::Deposits(FName Medium) const
+{
+    int32 Count=0;
+    for (const FMark& M:Marks) Count+=MediumNames[M.Kind]==Medium;
+    return Count;
 }
 
 void UCoastSpray::Burst()
@@ -216,7 +231,15 @@ void UCoastSpray::Clear()
     for (UMaterialInstanceDynamic* Mat:Coated) Mat->SetScalarParameterValue(TEXT("ImpactCount"),0.f);
 }
 
-bool UCoastSpray::Cast(FVector Origin,FVector Ray,FJet& Jet)
+bool UCoastSpray::PickBody(const FVector& Origin,const FVector& Direction,FVector& OutRest)
+{
+    FJet Pick{};
+    if (!Cast(Origin,Direction.GetSafeNormal(),Pick,true)) return false;
+    OutRest=Pick.Rest;
+    return true;
+}
+
+bool UCoastSpray::Cast(FVector Origin,FVector Ray,FJet& Jet,bool bBodyOnly)
 {
     double Best=1400.;
     bool Found=false;
@@ -225,7 +248,7 @@ bool UCoastSpray::Cast(FVector Origin,FVector Ray,FJet& Jet)
     TArray<FMatrix44f> Matrices;
     Stage->Figure->GetCurrentRefToLocalMatrices(Matrices,0);
     if (!Matrices.Num()) return false;
-    for (int32 K=0;K<2;++K)
+    for (int32 K=0;K<(bBodyOnly?1:2);++K)
     {
         USkeletalMeshComponent* Mesh = K ? Stage->Guide.Get():Stage->Figure.Get();
         if (!Mesh->IsVisible()) continue;
@@ -299,7 +322,10 @@ void UCoastSpray::Emit()
         Origin=AimOrigin;
         Target=Origin+AimDirection*((Hip-Origin)|AimDirection);
     }
-    Target+=M.Spread*(Right*Random.FRandRange(-1.f,1.f)+Up*Random.FRandRange(-1.f,1.f));
+    // A continuous liquid column moves with the nozzle. The individual
+    // impacts still shed independent droplets across the surface.
+    const float Spread=bHeld && IsClearLiquid(Kind) ? M.Spread*.48f : M.Spread;
+    Target+=Spread*(Right*Random.FRandRange(-1.f,1.f)+Up*Random.FRandRange(-1.f,1.f));
     const FVector Ray=(Target-Origin).GetSafeNormal();
     FJet J{};
     J.Kind=Kind;
@@ -308,7 +334,12 @@ void UCoastSpray::Emit()
     J.Duration=M.Duration*(1.f+.044f*J.Seed);
     J.bHit=Cast(Origin,Ray,J);
     if (!J.bHit) J.Target=Target+Ray*48.;
-    J.Source=Hip+Right*(-30.)+Up*22.-Ray*32.;
+    // Keep the nozzle on the camera side of the silhouette when sweeping
+    // across a curved surface. A grazing arc would enter the mesh too soon.
+    if (bHeld)
+        J.Source=Hip-Right*28.+Up*7.-Camera->GetRelativeRotation().Vector()*72.;
+    else
+        J.Source=Hip+Right*(Kind==Juice ? -49. : -30.)+Up*(Kind==Juice ? 10. : 22.)-Ray*32.;
     J.Velocity=(J.Target-J.Source)/J.Duration+FVector(0,0,490.*J.Duration);
     Jets.Add(J);
 }
@@ -316,17 +347,19 @@ void UCoastSpray::Emit()
 void UCoastSpray::Deposit(const FJet& J)
 {
     ++Hits;
-    if (Marks.Num()>=Capacity) Marks.RemoveAt(0,1,EAllowShrinking::No);
+    if (Deposits(MediumNames[J.Kind])>=PerMedium)
+        Marks.RemoveAt(Marks.IndexOfByPredicate([&J](const FMark& M){return J.Kind==M.Kind;}),1,EAllowShrinking::No);
+    else if (Marks.Num()>=Capacity) Marks.RemoveAt(0,1,EAllowShrinking::No);
     Marks.Add({J.Rest,J.Fall,J.Radius,Seconds,J.Seed,J.Kind});
-    int Count = J.Kind==0 ? 18:J.Kind==3 ? 9:J.Kind==4 ? 2:5;
+    const int Count = J.Kind==Sand ? 18:IsClearLiquid(J.Kind) ? 9:J.Kind==Milk ? 2:5;
     for (int32 I=0;I<Count;++I)
     {
-        const float Speed=Random.FRandRange(12.f, J.Kind==3 ? 102.f:J.Kind==0 ? 77.f:39.f);
+        const float Speed=Random.FRandRange(12.f, IsClearLiquid(J.Kind) ? 102.f:J.Kind==Sand ? 77.f:39.f);
         FVector Direction=Random.VRand();
         if ((Direction|J.SurfaceNormal)<0) Direction*=-1.;
         FVector Velocity=(Direction+.24*J.SurfaceNormal)*Speed;
         Particles.Add({J.Target+.09*J.SurfaceNormal,Velocity,0.f,.31f+Random.FRand()*.31f,
-                       float(Random.FRandRange(.045f,J.Kind==2 ? .42f:.18f)),J.Kind});
+                       float(Random.FRandRange(.045f,J.Kind==Foam ? .42f:.18f)),J.Kind});
     }
 }
 
@@ -335,16 +368,19 @@ void UCoastSpray::Upload()
     // Rows contain rest-space contact/radius, tangent/downhill length and
     // material/age/seed/decay. Each update owns its staging memory.
     auto* Data = new FVector4f[Capacity*3]();
-    for (int32 I=0;I<Marks.Num();++I)
+    int32 NewerJuice=0;
+    for (int32 I=Marks.Num()-1;I>=0;--I)
     {
         const auto& A=Marks[I];
         const auto& M=Media[A.Kind];
         const float Age=Seconds-A.Birth;
         const float Flow=1.f-FMath::Exp(-Age/M.Viscosity);
         Data[I]=FVector4f(FVector3f(A.Rest),A.Radius*(.61f+.39f*(1.f-FMath::Exp(-Age*12.f))));
-        const float Mobility=A.Kind==4 ? .15f+1.15f*FMath::Pow(A.Seed,2.6f) : .59f+.71f*A.Seed;
+        const float Mobility=A.Kind==Milk ? .15f+1.15f*FMath::Pow(A.Seed,2.6f) : .59f+.71f*A.Seed;
         Data[I+Capacity]=FVector4f(FVector3f(A.Fall),M.Distance*Flow*Mobility);
-        Data[I+2*Capacity]=FVector4f(float(A.Kind),Age,A.Seed,1.f-FMath::SmoothStep(.57f,1.f,Age/M.Life));
+        float Fade=1.f-FMath::SmoothStep(.57f,1.f,Age/M.Life);
+        if (A.Kind==Juice) Fade*=1.f-FMath::SmoothStep(float(PerMedium-15),float(PerMedium),float(NewerJuice++));
+        Data[I+2*Capacity]=FVector4f(float(A.Kind),Age,A.Seed,Fade);
     }
     auto* Region=new FUpdateTextureRegion2D(0,0,0,0,Capacity,3);
     Atlas->UpdateTextureRegions(0,1,Region,Capacity*sizeof(FVector4f),sizeof(FVector4f),
@@ -367,8 +403,20 @@ void UCoastSpray::DrawJets()
     auto Finish=[&]()
     {
         if (Line.IsEmpty()) return;
-        FFlightGeometry& G=Last==3 ? Water:Opaque;
-        const double R=Last==4 ? .409:.19;
+        FFlightGeometry& G=IsClearLiquid(Last) ? Water:Opaque;
+        const double R=Last==Milk ? .409 : .335;
+        // Smooth the centreline inside the poured stream. Neither the impact
+        // position nor the moving end is filtered.
+        if (IsClearLiquid(Last) && Line.Num()>2)
+        {
+            FVector Prev=Line[0];
+            for (int32 I=1;I+1<Line.Num();++I)
+            {
+                const FVector Original=Line[I];
+                Line[I]=.25*(Prev+2.*Original+Line[I+1]);
+                Prev=Original;
+            }
+        }
         if (Line.Num()>1) G.Stream(Line,R,Last);
         else G.Bead(Line[0],FVector::UpVector,R,R*1.36,Last);
         Line.Reset();
@@ -377,8 +425,8 @@ void UCoastSpray::DrawJets()
     {
         FVector Position=J.Source+J.Velocity*J.Time+.5*Gravity*J.Time*J.Time;
         FVector V=J.Velocity+Gravity*J.Time;
-        if (Last!=J.Kind || (!Line.IsEmpty() && FVector::DistSquared(Line.Last(),Position)>19.*19.)) Finish();
-        if (J.Kind==4 || J.Kind==3)
+        if (Last!=J.Kind || (!Line.IsEmpty() && FVector::DistSquared(Line.Last(),Position)>23.*23.)) Finish();
+        if (J.Kind==Milk || IsClearLiquid(J.Kind))
         {
             if (Line.IsEmpty() && J.bHit && J.Time>J.Duration-Media[J.Kind].Interval-.018f && Hits>0)
                 Line.Add(J.Target);
@@ -386,20 +434,25 @@ void UCoastSpray::DrawJets()
         }
         else
         {
-            const int32 N=J.Kind==0 ? 22:J.Kind==2 ? 12:5;
+            const int32 N=J.Kind==Sand ? 22:J.Kind==Foam ? 12:5;
             FRandomStream Seed(int32(J.Seed*300000.f));
             for (int32 I=0;I<N;++I)
             {
-                const float Radius=Seed.FRandRange(.32f,1.f)*(J.Kind==0 ? .127f:J.Kind==2 ? .527f:.49f);
-                FVector Offset=Seed.VRand()*Seed.FRandRange(.17,1.6)*J.Radius*(J.Kind==0 ? 1.35:.57);
-                Opaque.Bead(Position+Offset,V,Radius,Radius*(J.Kind==1 ? 2.28:1.),J.Kind);
+                const float Radius=Seed.FRandRange(.32f,1.f)*(J.Kind==Sand ? .127f:J.Kind==Foam ? .527f:.49f);
+                FVector Offset=Seed.VRand()*Seed.FRandRange(.17,1.6)*J.Radius*(J.Kind==Sand ? 1.35:.57);
+                Opaque.Bead(Position+Offset,V,Radius,Radius*(J.Kind==Mud ? 2.28:1.),J.Kind);
             }
         }
         Last=J.Kind;
     }
+    // The most recent sample has already travelled for a fraction of the
+    // emission interval. Keep the continuous part connected to the nozzle.
+    if (!Line.IsEmpty() && Last==Kind && (bHeld || Remaining>0.f) &&
+        FVector::DistSquared(Line.Last(),Jets.Last().Source)>.05*.05)
+        Line.Add(Jets.Last().Source);
     Finish();
     for (const auto& P:Particles)
-        (P.Kind==3 ? Water:Opaque).Bead(P.P,P.V,P.Radius*(1.-.62*P.Age/P.Lifetime),P.Radius*1.42,P.Kind);
+        (IsClearLiquid(P.Kind) ? Water:Opaque).Bead(P.P,P.V,P.Radius*(1.-.62*P.Age/P.Lifetime),P.Radius*1.42,P.Kind);
     auto Submit=[](UProceduralMeshComponent* Part,const FFlightGeometry& G)
     {
         if (G.Points.Num())
@@ -440,7 +493,7 @@ void UCoastSpray::Advance(float Dt)
         auto& P=Particles[I];
         P.Age+=Dt;
         P.P+=Dt*P.V;
-        P.V.Z-=980.*Dt*(P.Kind==2 ? .18:1.);
+        P.V.Z-=980.*Dt*(P.Kind==Foam ? .18:1.);
         if (P.Age>P.Lifetime || P.P.Z<0.) Particles.RemoveAtSwap(I,1,EAllowShrinking::No);
     }
     Marks.RemoveAll([this](const FMark& A){return Seconds-A.Birth>=Media[A.Kind].Life;});

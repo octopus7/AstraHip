@@ -42,37 +42,37 @@ namespace
 		return FIntVector4(Base, A, A + Stride[Axes[Order][1]], Base + Diagonal);
 	}
 
-	float SurfaceMask(const FVector3f& P)
-	{
-		const float Y = FMath::Abs(P.Y);
-		return .78f * FMath::SmoothStep(4.f, 11.f, -P.X) * (1.f - FMath::SmoothStep(16.f, 17.f, -P.X))
-			* FMath::SmoothStep(1.5f, 5.5f, Y) * (1.f - FMath::SmoothStep(14.f, 19.5f, Y))
-			* FMath::SmoothStep(76.f, 84.f, P.Z) * (1.f - FMath::SmoothStep(92.f, 100.f, P.Z));
-	}
+}
+float SurfaceMask(const FVector3f& P)
+{
+	const float Y = FMath::Abs(P.Y);
+	return .78f * FMath::SmoothStep(4.f, 11.f, -P.X) * (1.f - FMath::SmoothStep(16.f, 17.f, -P.X))
+		* FMath::SmoothStep(1.5f, 5.5f, Y) * (1.f - FMath::SmoothStep(14.f, 19.5f, Y))
+		* FMath::SmoothStep(76.f, 84.f, P.Z) * (1.f - FMath::SmoothStep(92.f, 100.f, P.Z));
+}
 
-	// The sorted fractional coordinates identify the containing tetrahedron directly.
-	// Use the same continuous field on the skin, fabric and trim, including seam duplicates.
-	void Embed(const FVector3f& P, FIntVector4& Parents, FVector4f& Weights)
+// The sorted fractional coordinates identify the containing tetrahedron directly.
+// Use the same continuous field on the skin, fabric and trim, including seam duplicates.
+void Embed(const FVector3f& P, FIntVector4& Parents, FVector4f& Weights)
+{
+	const FVector3f Grid = (FVector3f(P.X, FMath::Abs(P.Y), P.Z) - Origin) / Step;
+	const int32 X = FMath::Clamp(FMath::FloorToInt(Grid.X), 0, NX - 2);
+	const int32 Y = FMath::Clamp(FMath::FloorToInt(Grid.Y), 0, NY - 2);
+	const int32 Z = FMath::Clamp(FMath::FloorToInt(Grid.Z), 0, NZ - 2);
+	const FVector3f F = Grid - FVector3f(X, Y, Z);
+	for (int32 Order = 0; Order < static_cast<int32>(UE_ARRAY_COUNT(Axes)); ++Order)
 	{
-		const FVector3f Grid = (FVector3f(P.X, FMath::Abs(P.Y), P.Z) - Origin) / Step;
-		const int32 X = FMath::Clamp(FMath::FloorToInt(Grid.X), 0, NX - 2);
-		const int32 Y = FMath::Clamp(FMath::FloorToInt(Grid.Y), 0, NY - 2);
-		const int32 Z = FMath::Clamp(FMath::FloorToInt(Grid.Z), 0, NZ - 2);
-		const FVector3f F = Grid - FVector3f(X, Y, Z);
-		for (int32 Order = 0; Order < static_cast<int32>(UE_ARRAY_COUNT(Axes)); ++Order)
+		const float A = F[Axes[Order][0]];
+		const float B = F[Axes[Order][1]];
+		const float C = F[Axes[Order][2]];
+		if (A >= B && B >= C)
 		{
-			const float A = F[Axes[Order][0]];
-			const float B = F[Axes[Order][1]];
-			const float C = F[Axes[Order][2]];
-			if (A >= B && B >= C)
-			{
-				Parents = CellTet(Node(P.Y < 0.f, X, Y, Z), Order);
-				Weights = FVector4f(1.f - A, A - B, B - C, C);
-				return;
-			}
+			Parents = CellTet(Node(P.Y < 0.f, X, Y, Z), Order);
+			Weights = FVector4f(1.f - A, A - B, B - C, C);
+			return;
 		}
-		checkNoEntry();
 	}
+	checkNoEntry();
 }
 
 TUniquePtr<FFleshCollection> BuildCages()

@@ -20,7 +20,7 @@ if ($report.LastWriteTime -lt $testStart) { throw 'Report is stale.' }
 $summary = Get-Content -LiteralPath $report.FullName -Raw | ConvertFrom-Json
 $summary.tests | Select-Object fullTestPath,state,warnings,errors | Format-Table
 if ($summary.failed -or $summary.notRun -or ($summary.succeeded + $summary.succeededWithWarnings -lt 2)) { throw "UE tests failed. See $testLog" }
-foreach ($frameName in 'Side','Front','Stride','Squat','Dry','Wet','Oblique','Fit','FitStep','FitSquat','Rear','BodyFront','BodyRear','BodyAngle','Water','Drops','DropsUnfocused','DropsReverse','WaterFlight') {
+foreach ($frameName in 'Side','Front','Stride','Squat','Dry','Wet','Oblique','Fit','FitStep','FitSquat','Rear','BodyFront','BodyRear','BodyAngle','Sand','Mud','Foam','Water','Milk','MilkStep','RabbitFront','RabbitAngle','RabbitRear','Unmasked','Drops','DropsUnfocused','DropsReverse','WaterFlight','JuiceFlight','JuiceFilm') {
     $frame = Get-Item -LiteralPath "$shots\$frameName.png"
     if ($frame.LastWriteTime -lt $testStart -or $frame.Length -lt 20000) { throw "Invalid render for $frameName" }
 }

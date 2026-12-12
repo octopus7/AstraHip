@@ -7,6 +7,8 @@ class USkeletalMesh;
 
 namespace CoastFlesh
 {
+    float SurfaceMask(const FVector3f& P);
+    void Embed(const FVector3f& P, FIntVector4& Parents, FVector4f& Weights);
 	/** Returns a single collection containing disjoint left and right tetrahedral meshes. */
 	TUniquePtr<FFleshCollection> BuildCages();
 	bool BindSkeleton(FFleshCollection& Collection, USkeletalMesh& SkeletalMesh);

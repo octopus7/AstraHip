@@ -19,6 +19,7 @@
 #include "UnrealClient.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/Paths.h"
+#include "Misc/CommandLine.h"
 #include "DynamicRHI.h"
 
 namespace CoastCheck
@@ -29,6 +30,7 @@ namespace CoastCheck
         TWeakObjectPtr<ACoastStage> Stage;
         int32 Phase = 0, TickCount = 0, AtPause = 0;
         float Start = 0, Peak = 0, Low = 1000, AtRest = 0, Moisture = 0, Frozen = 0;
+        double PeakTall=0., PeakFlop=0., FrozenEar=0.;
         double Began = FPlatformTime::Seconds();
         FVector Ankle, Hip, Knee, PausedCamera;
         FRotator OriginalSun;
@@ -63,21 +65,33 @@ namespace CoastCheck
                 if (auto* Control = Cast<USlider>(W)) Slider = Control;
             });
             if (!Test.TestNotNull(TEXT("Moisture control"), Slider)
-                || !Test.TestEqual(TEXT("All actions compiled"),Actions.Num(),16)) return false;
+                || !Test.TestEqual(TEXT("All actions compiled"),Actions.Num(),24)) return false;
             USkeletalMeshComponent* A = Scene->Figure;
             USkeletalMeshComponent* B = Scene->Guide;
             USkeletalMesh* Mesh = A->GetSkeletalMeshAsset();
             USkeletalMesh* Proxy = B->GetSkeletalMeshAsset();
             if (!Mesh || !Proxy) { Test.AddError(TEXT("Incomplete rig")); return false; }
             Test.TestTrue(TEXT("Independent mesh and shared skeleton"),Mesh!=Proxy && Mesh->GetSkeleton()==Proxy->GetSkeleton());
+            auto* Mask=Scene->Rabbit.Get();
+            auto* Hood=Mask ? Mask->GetSkeletalMeshAsset():nullptr;
+            if (!Test.TestTrue(TEXT("Separate head with shared skeleton"),Hood && Hood!=Mesh && Hood!=Proxy &&
+                Hood->GetSkeleton()==Mesh->GetSkeleton() && Mask->LeaderPoseComponent.Get()==A &&
+                Mask->GetCollisionEnabled()==ECollisionEnabled::NoCollision && !Hood->GetPhysicsAsset() &&
+                !Mask->GetMeshDeformerInstance() && !Mask->IsVisible())) return false;
             Test.TestTrue(TEXT("Guide has no simulation"),B->LeaderPoseComponent.Get()==A &&
                 B->GetCollisionEnabled()==ECollisionEnabled::NoCollision && !B->GetMeshDeformerInstance() && !Proxy->GetPhysicsAsset());
             const auto& Ref=Mesh->GetRefSkeleton();
             const auto& Follower=Proxy->GetRefSkeleton();
             Test.TestEqual(TEXT("All reference bones imported"),Ref.GetNum(),17);
             if (!Test.TestEqual(TEXT("Guide bone count"),Ref.GetNum(),Follower.GetNum())) return false;
+            const auto& Bunny=Hood->GetRefSkeleton();
+            Test.TestEqual(TEXT("Ear bend targets"),Hood->GetMorphTargets().Num(),16);
+            if (!Test.TestEqual(TEXT("Rabbit bone count"),Ref.GetNum(),Bunny.GetNum())) return false;
             for (int32 I=0;I<Ref.GetNum();++I)
             {
+                Test.TestTrue(TEXT("Mask rest pose"),Ref.GetBoneName(I)==Bunny.GetBoneName(I)
+                    && Ref.GetParentIndex(I)==Bunny.GetParentIndex(I)
+                    && Ref.GetRefBonePose()[I].Equals(Bunny.GetRefBonePose()[I],.001f));
                 Test.TestTrue(TEXT("Guide rest pose"),Ref.GetBoneName(I)==Follower.GetBoneName(I)
                     && Ref.GetParentIndex(I)==Follower.GetParentIndex(I)
                     && Ref.GetRefBonePose()[I].Equals(Follower.GetRefBonePose()[I],.001f));
@@ -86,7 +100,10 @@ namespace CoastCheck
                 B->GetMaterial(B->GetMaterialIndex(TEXT("Skin")))==A->GetMaterial(A->GetMaterialIndex(TEXT("Skin"))));
             for (const TCHAR* Label : {TEXT("Skin"),TEXT("Swim"),TEXT("Trim"),TEXT("Hair"),TEXT("Lips"),TEXT("White"),TEXT("Iris"),TEXT("Dark")})
                 Test.TestTrue(FString(TEXT("Follower material "))+Label,B->GetMaterialIndex(Label)!=INDEX_NONE);
-            for (const TCHAR* Label : {TEXT("Skin"),TEXT("Swim"),TEXT("Trim"),TEXT("Hair"),TEXT("Lips"),TEXT("White"),TEXT("Iris"),TEXT("Dark"),TEXT("Horizon"),TEXT("Shore"),TEXT("Spray"),TEXT("WaterJet")})
+            for (const TCHAR* Label : {TEXT("Plush"),TEXT("Blush"),TEXT("Cocoa"),TEXT("Glass"),TEXT("Gleam"),TEXT("Berry"),TEXT("Ribbon")})
+                Test.TestTrue(FString(TEXT("Mascot material "))+Label,Mask->GetMaterialIndex(Label)!=INDEX_NONE);
+            for (const TCHAR* Label : {TEXT("Skin"),TEXT("Swim"),TEXT("Trim"),TEXT("Hair"),TEXT("Lips"),TEXT("White"),TEXT("Iris"),TEXT("Dark"),TEXT("Horizon"),TEXT("Shore"),TEXT("Spray"),TEXT("WaterJet"),
+                 TEXT("Plush"),TEXT("Blush"),TEXT("Cocoa"),TEXT("Glass"),TEXT("Gleam"),TEXT("Berry"),TEXT("Ribbon")})
             {
                 FString Path = FString::Printf(TEXT("/Game/Coast/Materials/M_%s.M_%s"),Label,Label);
                 UMaterial* Asset = LoadObject<UMaterial>(nullptr,*Path);
@@ -125,12 +142,20 @@ namespace CoastCheck
             const float Now=World->GetTimeSeconds();
             const float Age=Now-Start;
             ++TickCount;
-            if (Phase==0 && GShaderCompilingManager && GShaderCompilingManager->IsCompiling())
+            // The first full-body view can request additional cloth/skin permutations.
+            const bool bFirstFull = Phase==4;
+            if (((Phase==0 || bFirstFull) && GShaderCompilingManager && GShaderCompilingManager->IsCompiling())
+                || (bFirstFull && (S->Rabbit->IsPSOPrecaching() || S->Guide->IsPSOPrecaching())))
             {
                 TickCount=0;
                 return false;
             }
             if (FScreenshotRequest::IsScreenshotRequested()) return false;
+            if (Phase==59 || Phase==61)
+            {
+                PeakTall=FMath::Max(PeakTall,S->EarBend(0));
+                PeakFlop=FMath::Max(PeakFlop,S->EarBend(1));
+            }
             if (Phase==9)
             {
                 Low=FMath::Min(Low,Tissue->GetMaxDisplacementCm());
@@ -164,19 +189,22 @@ namespace CoastCheck
             case 3:
                 Press(TEXT("Full")); Press(TEXT("Step")); Press(TEXT("Side")); break;
             case 4:
-                if (Age<1.15f || TickCount<20) return false;
+                if (Age<1.15f || TickCount<45) return false;
                 Test.TestTrue(TEXT("Leg lifts on Step"),Bone(TEXT("calf_l")).X>Knee.X+8.);
                 Test.TestTrue(TEXT("Separate guide visible"),S->Guide->IsVisible() && S->Guide->WasRecentlyRendered(1.f));
                 Test.TestTrue(TEXT("Follower in sync"),S->Guide->GetSocketTransform(TEXT("foot_l")).Equals(S->Figure->GetSocketTransform(TEXT("foot_l")),.001f));
                 Shot(TEXT("Stride")); break;
             case 5:
                 Press(TEXT("Guide")); Test.TestFalse(TEXT("Guide hides"),S->Guide->IsVisible());
+                Test.TestFalse(TEXT("Rabbit follows visibility"),S->Rabbit->IsVisible());
                 Press(TEXT("Guide")); Press(TEXT("Squat")); Press(TEXT("Angle")); break;
             case 6:
                 if (Age<1.3f || TickCount<24) return false;
                 Test.TestTrue(TEXT("Squat lowers pelvis"),Bone(TEXT("pelvis")).Z<Hip.Z-5);
                 Test.TestTrue(TEXT("Support ankle planted in squat"),Bone(TEXT("foot_r")).Equals(Ankle,.1));
                 Test.TestTrue(TEXT("Head follows spine"),S->Guide->GetSocketTransform(TEXT("head")).Equals(S->Figure->GetSocketTransform(TEXT("head")),.001f));
+                Test.TestTrue(TEXT("Rabbit follows head"),S->Rabbit->IsVisible() && S->Rabbit->WasRecentlyRendered(1.f)
+                    && S->Rabbit->GetSocketTransform(TEXT("head")).Equals(S->Figure->GetSocketTransform(TEXT("head")),.001f));
                 Shot(TEXT("Squat")); break;
             case 7:
                 Press(TEXT("Pause")); Frozen=S->Elapsed(); AtPause=Tissue->GetUpdateCount();
@@ -255,21 +283,109 @@ namespace CoastCheck
                 Press(TEXT("Reset")); Press(TEXT("Detail")); Press(TEXT("Angle")); Press(TEXT("Evolve"));
                 Slider->OnValueChanged.Broadcast(.26f);
                 break;
-            case 30:
-                S->Action(TEXT("Rinse")); S->Action(TEXT("Water"));
-                Test.TestTrue(TEXT("Spray tool selection and rinse"),S->IsSelected(TEXT("Water")) && S->Spray && S->Spray->Deposits()==0);
-                S->Action(TEXT("Spray"));
+            case 30: case 33: case 36: case 39: case 42:
+            {
+                const FName IDs[] = {TEXT("Sand"),TEXT("Mud"),TEXT("Foam"),TEXT("Water"),TEXT("Milk")};
+                FName Selected=IDs[(Phase-30)/3];
+                Press(TEXT("Rinse")); Press(Selected);
+                Test.TestTrue(TEXT("Spray tool selection and rinse"),S->IsSelected(Selected) && S->Spray && S->Spray->Deposits()==0);
+                Press(TEXT("Spray"));
                 break;
-            case 31:
+            }
+            case 31: case 34: case 37: case 40: case 43:
                 if (Age<.61f || TickCount<11) return false;
                 Test.TestTrue(TEXT("Airborne and deposited material"),S->Spray->InFlight()>0 && S->Spray->Deposits()>0);
-                Shot(TEXT("WaterFlight"));
+                if (Phase==40) Shot(TEXT("WaterFlight"));
                 break;
-            case 32:
+            case 32: case 35: case 38: case 41: case 44:
+            {
                 if (Age<1.42f || TickCount<24) return false;
+                const TCHAR* Frames[] = {TEXT("Sand"),TEXT("Mud"),TEXT("Foam"),TEXT("Water"),TEXT("Milk")};
+                const TCHAR* Label=Frames[(Phase-32)/3];
                 Test.TestTrue(TEXT("Finish burst on the model"),S->Spray->InFlight()==0 && S->Spray->Deposits()>=6);
-                Shot(TEXT("Water")); break;
-            case 33:
+                Test.AddInfo(FString::Printf(TEXT("%s hits %d"), Label,S->Spray->TotalHits()));
+                Shot(Label); break;
+            }
+            case 45:
+                Press(TEXT("Pause")); Frozen=S->Spray->Clock(); break;
+            case 46:
+                if (TickCount<8) return false;
+                Test.TestEqual(TEXT("Coating clock frozen"),S->Spray->Clock(),Frozen);
+                Press(TEXT("Pause")); Press(TEXT("Step")); break;
+            case 47:
+                if (Age<1.2f || TickCount<24) return false;
+                Test.TestTrue(TEXT("Film survives change of pose"),S->Spray->Deposits()>=6);
+                Shot(TEXT("MilkStep")); break;
+            case 48:
+                Press(TEXT("Reset"));
+                Test.TestEqual(TEXT("Reset removes coatings"),S->Spray->Deposits(),0);
+                Press(TEXT("Full")); Press(TEXT("Front")); Press(TEXT("Water"));
+                break;
+            case 49:
+                if (TickCount<18) return false;
+                S->Spray->SetAim(true,FVector(150.,0.,125.),FVector(-1.,0.,0.));
+                break;
+            case 50:
+                if (Age<.84f || TickCount<15) return false;
+                S->Spray->SetAim(false,FVector::ZeroVector,FVector::ZeroVector);
+                Test.TestTrue(TEXT("Pointer spray reaches follower's top"),S->Spray->TotalHits()>=4);
+                Press(TEXT("Rinse"));
+                S->Action(TEXT("Portrait")); break;
+            case 51:
+                if (TickCount<24) return false;
+                Shot(TEXT("RabbitFront")); break;
+            case 52:
+                Press(TEXT("Angle")); break;
+            case 53:
+                if (TickCount<24) return false;
+                Shot(TEXT("RabbitAngle")); break;
+            case 54:
+                Press(TEXT("Rear")); break;
+            case 55:
+                if (TickCount<24) return false;
+                Shot(TEXT("RabbitRear")); break;
+            case 56:
+                S->Action(TEXT("Rabbit"));
+                Test.TestFalse(TEXT("Independent mask toggle"),S->Rabbit->IsVisible());
+                Press(TEXT("Full")); Press(TEXT("Front")); break;
+            case 57:
+                if (TickCount<24) return false;
+                Shot(TEXT("Unmasked")); break;
+            case 58:
+                S->Action(TEXT("Rabbit"));
+                Test.TestTrue(TEXT("Mask restored"),S->Rabbit->IsVisible());
+                Press(TEXT("Home"));
+                S->Action(TEXT("Portrait"));
+                Test.TestTrue(TEXT("Portrait shortcut shows the face"),S->IsSelected(TEXT("Portrait"))
+                    && S->IsSelected(TEXT("Angle")) && S->Rabbit->IsVisible());
+                S->Action(TEXT("Portrait"));
+                Test.TestTrue(TEXT("Portrait returns to full body"),!S->IsSelected(TEXT("Portrait")) && S->IsSelected(TEXT("Full")));
+                S->Action(TEXT("Portrait")); Press(TEXT("Squat"));
+                break;
+            case 59:
+                if (Age<.24f) return false;
+                Press(TEXT("Pause"));
+                FrozenEar=S->EarBend(1);
+                Shot(TEXT("EarBend"));
+                break;
+            case 60:
+                if (Age<.25f) return false;
+                Test.TestEqual(TEXT("Ear motion pauses"),S->EarBend(1),FrozenEar);
+                Press(TEXT("Pause"));
+                break;
+            case 61:
+                if (Age<2.f) return false;
+                Test.AddInfo(FString::Printf(TEXT("Ear peaks %.4f %.4f rad, settled %.4f %.4f"),PeakTall,PeakFlop,S->EarBend(0),S->EarBend(1)));
+                Test.TestTrue(TEXT("Independent spring bends"),PeakTall>.025 && PeakFlop>.025 && FMath::Abs(PeakTall-PeakFlop)>.002);
+                Test.TestTrue(TEXT("Both bends settle"),S->EarBend(0)<.013 && S->EarBend(1)<.013);
+                Press(TEXT("Pulse"));
+                break;
+            case 62:
+                if (Age<.16f) return false;
+                Press(TEXT("Reset"));
+                Test.TestEqual(TEXT("Reset clears ear motion"),S->EarBend(0)+S->EarBend(1),0.);
+                break;
+            case 63:
             {
                 // Freeze a patch of skin so only the caustic contribution changes.
                 Press(TEXT("Reset")); Press(TEXT("Detail")); Press(TEXT("Angle")); Press(TEXT("Evolve"));
@@ -284,26 +400,43 @@ namespace CoastCheck
                 Mat->SetScalarParameterValue(TEXT("WaterFocus"),0.f);
                 break;
             }
-            case 34:
+            case 64:
                 if (TickCount<24) return false;
                 Shot(TEXT("DropsUnfocused"),false); break;
-            case 35:
+            case 65:
                 CastChecked<UMaterialInstanceDynamic>(S->Figure->GetMaterial(S->Figure->GetMaterialIndex(TEXT("Skin"))))
                     ->SetScalarParameterValue(TEXT("WaterFocus"),1.f);
                 break;
-            case 36:
+            case 66:
                 if (TickCount<24) return false;
                 Shot(TEXT("Drops"),false); break;
-            case 37:
+            case 67:
                 S->Sun->SetRelativeRotation(FRotator(OriginalSun.Pitch,-OriginalSun.Yaw,OriginalSun.Roll));
                 break;
-            case 38:
+            case 68:
                 if (TickCount<24) return false;
                 Shot(TEXT("DropsReverse"),false); break;
-            case 39:
+            case 69:
                 S->Sun->SetRelativeRotation(OriginalSun);
                 S->Lens->SetFieldOfView(OriginalFOV);
                 Press(TEXT("Pause")); Press(TEXT("Home")); break;
+            case 70:
+                Press(TEXT("Reset")); Press(TEXT("Angle")); Press(TEXT("Juice"));
+                Test.TestTrue(TEXT("Fruit juice is independent of plain water"),S->IsSelected(TEXT("Juice")) && !S->IsSelected(TEXT("Water")));
+                Press(TEXT("Spray")); break;
+            case 71:
+                if (Age<.61f || TickCount<11) return false;
+                Test.TestTrue(TEXT("Juice stream and film"),S->Spray->InFlight()>0 && S->Spray->Deposits()>0);
+                Shot(TEXT("JuiceFlight")); break;
+            case 72:
+                if (Age<1.42f || TickCount<24) return false;
+                Press(TEXT("Water"));
+                Test.TestTrue(TEXT("Changing material keeps the juice film"),S->IsSelected(TEXT("Water")) &&
+                    S->Spray->Deposits()>=6 && S->Spray->InFlight()==0);
+                Shot(TEXT("JuiceFilm")); break;
+            case 73:
+                Press(TEXT("Rinse"));
+                Test.TestEqual(TEXT("Clear removes juice"),S->Spray->Deposits(),0); break;
             default: return true;
             }
             Start=Now;
@@ -312,6 +445,56 @@ namespace CoastCheck
             return false;
         }
     };
+
+    // One engine frame per PNG, with a fixed simulation timestep supplied by Record.ps1.
+    class FRecordMilk final : public IAutomationLatentCommand
+    {
+        FAutomationTestBase& Test;
+        TWeakObjectPtr<ACoastStage> Stage;
+        int32 Frame=-45;
+    public:
+        explicit FRecordMilk(FAutomationTestBase& In):Test(In) {}
+        virtual bool Update() override
+        {
+            UWorld* World = GEngine && GEngine->GameViewport ? GEngine->GameViewport->GetWorld() : nullptr;
+            if (!World || FScreenshotRequest::IsScreenshotRequested()) return false;
+            if (!Stage.IsValid())
+            {
+                for (TActorIterator<ACoastStage> It(World);It;++It) { Stage=*It; break; }
+                if (!Stage.IsValid() || !Stage->IsReady() || !Stage->Spray) return false;
+                Stage->Action(TEXT("Reset")); Stage->Action(TEXT("Angle")); Stage->Action(TEXT("Detail"));
+                Stage->Action(TEXT("Milk")); Stage->Action(TEXT("Evolve")); Stage->SetMoisture(.23f);
+                Stage->Panel->Refresh();
+            }
+            if (Frame<0)
+            {
+                if (!GShaderCompilingManager || !GShaderCompilingManager->IsCompiling()) ++Frame;
+                return false;
+            }
+            if (Frame==270)
+            {
+                Test.TestTrue(TEXT("Recorded real surface contacts"),Stage->Spray->TotalHits()>=15);
+                Test.AddInfo(FString::Printf(TEXT("Milk capture: %d frames, %d hits, %.3f s"),Frame,Stage->Spray->TotalHits(),Stage->Spray->Clock()));
+                return true;
+            }
+            if (Frame==24) Stage->Action(TEXT("Spray"));
+            if (Frame>=84 && Frame<146) Stage->Orbit(1.38f,.19f);
+            if (Frame==155) Stage->Action(TEXT("Step"));
+            if (Frame==213) Stage->Action(TEXT("Stand"));
+            FString File = FString::Printf(TEXT("Milk_%04d.png"),Frame++);
+            FScreenshotRequest::RequestScreenshot(FPaths::ConvertRelativePathToFull(
+                FPaths::ProjectSavedDir()/TEXT("MilkFrames")/File),true,false);
+            return false;
+        }
+    };
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRecordCoastStudy,"Capture.Tideline.CondensedMilk",
+    EAutomationTestFlags::ClientContext | EAutomationTestFlags::ProductFilter)
+bool FRecordCoastStudy::RunTest(const FString& Parameters)
+{
+    FAutomationTestFramework::Get().EnqueueLatentCommand(MakeShared<CoastCheck::FRecordMilk>(*this));
+    return true;
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCoastRuntimeCheck, "AstraHip.Play.RenderedStudy",

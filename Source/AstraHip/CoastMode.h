@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/PlayerController.h"
+#include "InputCoreTypes.h"
 #include "CoastMode.generated.h"
 
 class ACoastStage;
@@ -21,6 +22,7 @@ private:
     FVector2D LastPoint = FVector2D::ZeroVector;
     bool bDragging = false;
     bool bSpraying = false;
+    FKey PadKey;
 };
 
 UCLASS()

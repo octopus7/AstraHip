@@ -36,7 +36,8 @@ ACoastStage::ACoastStage()
     SetRootComponent(CreateDefaultSubobject<USceneComponent>(TEXT("Stage")));
     Figure = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("Figure"));
     Guide = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("PoseGuide"));
-    for (auto* Part : {Figure.Get(),Guide.Get()})
+    Rabbit = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("RabbitHead"));
+    for (auto* Part : {Figure.Get(),Guide.Get(),Rabbit.Get()})
     {
         Part->SetupAttachment(RootComponent);
         Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -47,6 +48,7 @@ ACoastStage::ACoastStage()
     }
     Figure->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
     Guide->bUseBoundsFromLeaderPoseComponent = false;
+    Rabbit->bUseBoundsFromLeaderPoseComponent = false;
     Solver = CreateDefaultSubobject<UDeformableSolverComponent>(TEXT("FleshSolver"));
     Solver->SetupAttachment(RootComponent);
     Tissue = CreateDefaultSubobject<UCoastFleshComponent>(TEXT("PosteriorTissue"));
@@ -115,11 +117,14 @@ bool ACoastStage::Assemble()
 {
     USkeletalMesh* Main = CoastAsset<USkeletalMesh>(TEXT("Figure/SK_Figure"));
     USkeletalMesh* Follower = CoastAsset<USkeletalMesh>(TEXT("Figure/SK_Guide"));
-    if (!Main || !Follower || !Main->GetSkeleton() || Main->GetSkeleton()!=Follower->GetSkeleton())
+    USkeletalMesh* Mask = CoastAsset<USkeletalMesh>(TEXT("Figure/SK_Rabbit"));
+    if (!Main || !Follower || !Mask || !Main->GetSkeleton() || Main->GetSkeleton()!=Follower->GetSkeleton()
+        || Mask->GetSkeleton()!=Main->GetSkeleton())
         return false;
     Figure->SetSkeletalMesh(Main);
     Figure->SetAnimInstanceClass(UCoastPose::StaticClass());
     Guide->SetSkeletalMesh(Follower);
+    Rabbit->SetSkeletalMesh(Mask);
     Guide->EmptyOverrideMaterials();
     for (USkeletalMeshComponent* Part : {Figure.Get(), Guide.Get()})
     {
@@ -141,13 +146,14 @@ bool ACoastStage::Assemble()
 void ACoastStage::BeginPlay()
 {
     Super::BeginPlay();
-    if ((!Figure->GetSkeletalMeshAsset() || !Guide->GetSkeletalMeshAsset()) && !Assemble())
+    if ((!Figure->GetSkeletalMeshAsset() || !Guide->GetSkeletalMeshAsset() || !Rabbit->GetSkeletalMeshAsset()) && !Assemble())
     {
         UE_LOG(LogTemp, Error, TEXT("Coast assets missing. Run Tools/Author.ps1."));
         return;
     }
     Figure->AddTickPrerequisiteActor(this);
     Guide->SetLeaderPoseComponent(Figure,true,false);
+    Rabbit->SetLeaderPoseComponent(Figure,true,false);
     Skin = Figure->CreateDynamicMaterialInstance(Figure->GetMaterialIndex(TEXT("Skin")));
     // Discard the old single-slot guide override on previously saved stages.
     Guide->EmptyOverrideMaterials();
@@ -156,6 +162,9 @@ void ACoastStage::BeginPlay()
     ApplyView();
     ApplySurface();
     RefreshPose();
+    Ears.Initialize(*Figure);
+    HeadHandle = Figure->RegisterOnBoneTransformsFinalizedDelegate(
+        FOnBoneTransformsFinalizedMultiCast::FDelegate::CreateUObject(this,&ACoastStage::HeadUpdated));
     bRunning = Tissue->Initialize(Figure);
     Spray = NewObject<UCoastSpray>(this,TEXT("SurfaceSpray"),RF_Transient);
     Spray->RegisterComponent();
@@ -178,6 +187,22 @@ void ACoastStage::BeginPlay()
     }
 }
 
+void ACoastStage::EndPlay(const EEndPlayReason::Type Reason)
+{
+    if (HeadHandle.IsValid()) Figure->UnregisterOnBoneTransformsFinalizedDelegate(HeadHandle);
+    Super::EndPlay(Reason);
+}
+
+void ACoastStage::HeadUpdated()
+{
+    // Pose evaluation can finalize twice in a frame. Consume the timestep once.
+    if (bPaused || EarDt<=0.f) return;
+    const float Dt = EarDt;
+    EarDt = 0.f;
+    Ears.Advance(*Figure,*Rabbit,Dt);
+    if (bPortrait) ApplyView();
+}
+
 void ACoastStage::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
@@ -185,10 +210,34 @@ void ACoastStage::Tick(float DeltaSeconds)
     if (bPaused) return;
     const float Dt = FMath::Clamp(DeltaSeconds, 0.f, 1.f/15.f);
     Time += Dt;
+    EarDt = Dt;
+    Tissue->AdvancePress(Dt);
     ApplyMotion(Dt);
     ApplyView();
     ApplySurface();
     if (Spray) Spray->Advance(Dt);
+}
+
+bool ACoastStage::PressAt(const FVector& Origin,const FVector& Ray)
+{
+    FVector Rest;
+    return bRunning && !bPaused && Spray &&
+        Spray->PickBody(Figure->GetComponentTransform().InverseTransformPosition(Origin),
+                        Figure->GetComponentTransform().InverseTransformVectorNoScale(Ray),Rest)
+        && Tissue->StartPress(Rest);
+}
+
+bool ACoastStage::PressSide(int32 Sign)
+{
+    const FVector Hip=Figure->GetSocketLocation(TEXT("pelvis"));
+    const FVector Ray=Figure->GetComponentTransform().TransformVectorNoScale(Tissue->InwardDirection());
+    const FVector Offset=Figure->GetComponentTransform().TransformVectorNoScale(FVector(0.,Sign*9.2,-5.8));
+    return PressAt(Hip+Offset-45.*Ray,Ray);
+}
+
+void ACoastStage::ReleasePad()
+{
+    Tissue->ReleasePress();
 }
 
 void ACoastStage::ApplyMotion(float Dt)
@@ -238,19 +287,23 @@ void ACoastStage::ApplySurface()
 void ACoastStage::ApplyView()
 {
     const float Squat = Blend.Z;
-    const float Base = bFull ? 565.f : (157.f-1.35f*FMath::Abs(Elevation)-6.f*Squat);
+    const bool bWearing = bFull && bGuide && bMask;
+    const float Base = bPortrait ? (bWearing ? 201.f:189.f) : bFull ? (bWearing ? 666.f:565.f) : (157.f-1.35f*FMath::Abs(Elevation)-6.f*Squat);
     const float Distance = Base * Magnification;
     // Keep the hip line in view as the frame narrows from thigh study to garment fit.
     const float Close = bFull ? 0.f : FMath::Clamp((1.f-Magnification)/.36f, 0.f, 1.f);
-    const FVector Centre(-(5.0+2.3*Close)*Squat+(1.5-3.1*Close)*Blend.Y-1.8*Close*Blend.X,
+    FVector Centre(-(5.0+2.3*Close)*Squat+(1.5-3.1*Close)*Blend.Y-1.8*Close*Blend.X,
                          4.0*Blend.X+2.8*Blend.Y,
-                         bFull ? 85.f-3.f*Squat : 78.f+12.2f*Close-6.f*Squat-1.5f*Blend.X-.65f*Blend.Y);
+                         bFull ? (bWearing ? 99.f:85.f)-3.f*Squat : 78.f+12.2f*Close-6.f*Squat-1.5f*Blend.X-.65f*Blend.Y);
+    if (bPortrait)
+        Centre=Figure->GetSocketTransform(TEXT("head"),RTS_Component).GetLocation()+FVector(0.,0.,bMask?21.:10.);
     const FRotator Aim(-Elevation,Azimuth+180.f,0.f);
     const FVector Right = Aim.RotateVector(FVector::RightVector);
     const FVector Camera = Centre - Aim.Vector()*Distance + Right*(Distance*.071);
     Lens->SetRelativeLocationAndRotation(Camera,Aim);
     if (Guide->IsVisible() != (bFull && bGuide))
         Guide->SetVisibility(bFull && bGuide);
+    if (Rabbit->IsVisible()!=bWearing) Rabbit->SetVisibility(bWearing);
 }
 
 void ACoastStage::Orbit(float Dx, float Dy)
@@ -264,7 +317,7 @@ void ACoastStage::Orbit(float Dx, float Dy)
 
 void ACoastStage::Zoom(float Steps)
 {
-    Magnification = FMath::Clamp(Magnification * FMath::Pow(.91f,Steps), bFull ? .955f:.64f, bFull?1.43f:1.035f);
+    Magnification = FMath::Clamp(Magnification * FMath::Pow(.91f,Steps), bPortrait ? .56f : bFull ? .955f:.64f, bFull?1.43f:1.035f);
     ApplyView();
 }
 
@@ -273,6 +326,8 @@ bool ACoastStage::IsSelected(FName Name) const
     if (Name == TEXT("Full")) return bFull;
     if (Name == TEXT("Detail")) return !bFull;
     if (Name == TEXT("Guide")) return bGuide;
+    if (Name == TEXT("Rabbit")) return bMask;
+    if (Name == TEXT("Portrait")) return bPortrait;
     if (Name == TEXT("Evolve")) return bEvolve;
     if (Name == TEXT("Pause")) return bPaused;
     return Name==Pose || (!Direction.IsNone() && Name==Direction) || (Spray && Spray->IsSelected(Name));
@@ -307,11 +362,31 @@ void ACoastStage::Action(FName Name)
     if (Name == TEXT("Detail") || Name == TEXT("Full") || Name == TEXT("Home"))
     {
         bFull = Name == TEXT("Full");
+        bPortrait = false;
         Magnification = 1.f;
         Elevation = 0;
         if (Name == TEXT("Home")) { Direction = Bearings[0]; Azimuth = Angles[0]; }
     }
-    if (Name == TEXT("Guide")) bGuide = !bGuide;
+    if (Name == TEXT("Rabbit")) bMask = !bMask;
+    if (Name == TEXT("Portrait"))
+    {
+        // The initial detail shot is a profile. Reveal the face on the first
+        // shortcut while respecting angles chosen in full-body mode.
+        if (!bFull && Direction == Bearings[0])
+        {
+            Direction = Bearings[3];
+            Azimuth = Angles[3];
+        }
+        bPortrait = !bPortrait;
+        bFull = bGuide = true;
+        Magnification = 1.f;
+        Elevation = 0.f;
+    }
+    if (Name == TEXT("Guide"))
+    {
+        bGuide = !bGuide;
+        if (!bGuide && bPortrait) { bPortrait=false; Magnification=1.f; }
+    }
     if (Name == TEXT("Evolve")) bEvolve = !bEvolve;
     if (Name == TEXT("Pulse")) PulseAge = 0;
     if (Name == TEXT("Pause"))
@@ -322,12 +397,14 @@ void ACoastStage::Action(FName Name)
     if (Name == TEXT("Reset"))
     {
         bPaused = false;
-        bEvolve = bGuide = true;
+        bEvolve = bGuide = bMask = true;
         Pose = Stances[0];
         Blend = FromBlend = FVector3f::ZeroVector;
         Time = 0;
         Phase = PulseAge = 1;
         Moisture = .68f;
+        EarDt = 0.f;
+        Ears.Reset(*Rabbit);
         Solver->SetSimulationTicking(true);
         RefreshPose();
         if (bRunning) Tissue->Restart();

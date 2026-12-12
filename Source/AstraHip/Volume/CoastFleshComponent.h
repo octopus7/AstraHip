@@ -5,6 +5,8 @@
 #include "CoastFleshComponent.generated.h"
 
 class USkeletalMeshComponent;
+class UStaticMeshComponent;
+struct FCoastPressureRule;
 
 /** Drives two independent posterior volumes using the owner's dedicated Flesh solver. */
 UCLASS()
@@ -19,6 +21,15 @@ public:
 	bool Initialize(USkeletalMeshComponent* Body);
 	/** Call after restoring the reference pose. Clears residual velocity, including while paused. */
 	void Restart();
+	// Rest coordinates keep the selected patch on the same side during a pose change.
+	bool StartPress(const FVector& RestPosition);
+	void ReleasePress() { bHeld = false; }
+	void AdvancePress(float Dt);
+	float CompressionCm() const { return Compression; }
+	float PressAmount() const { return Stroke; }
+	const FVector& ContactPoint() const { return Contact; }
+	const FVector& InwardDirection() const { return Inward; }
+	virtual void PreSolverUpdate() override;
 
 	int32 GetUpdateCount() const { return UpdateCount; }
 	int32 GetBindingCount() const { return BindingCount; }
@@ -31,6 +42,17 @@ public:
 	virtual void UpdateFromSimulation(const FDataMapValue* SimulationBuffer) override;
 
 private:
+	void UpdateContact();
+	void UpdatePad();
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> Pad;
+	TSharedPtr<FCoastPressureRule> Pressure;
+	FVector Anchor = FVector::ZeroVector;
+	FVector Contact = FVector::ZeroVector;
+	FVector Inward = FVector::ForwardVector;
+	float Stroke = 0.f, Compression = 0.f;
+	bool bHeld = false;
+	TArray<FVector3f> DynamicPoints;
+	TArray<FVector3f> Targets;
 	TWeakObjectPtr<USkeletalMeshComponent> AnimatedBody;
 	TArray<FTransform> ReferencePose;
 	int32 UpdateCount = 0;

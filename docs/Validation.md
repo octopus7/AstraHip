@@ -28,6 +28,24 @@ SK_Guide는 정점 180,294개, 삼각형 357,720개로 이루어진 하나의 �
 
 피부에 남은 물은 [굴절과 집광 셰이더](../Art/Shaders/WaterOptics.hlsl)가 처리합니다. [분사 중인 물](../Saved/Frames/WaterFlight.png)은 반투명 메시를 사용하며, [표면에 닿은 물](../Saved/Frames/Water.png)은 충돌점과 흐름 경로에 따라 렌즈의 반경과 높이가 달라집니다.
 
+## 토끼 인형탈
+
+[정면](../Saved/Frames/RabbitFront.png) · [사선](../Saved/Frames/RabbitAngle.png) · [후면](../Saved/Frames/RabbitRear.png) · [벗은 상태](../Saved/Frames/Unmasked.png)
+
+[인형탈 FBX](../Art/Figure/Rabbit.fbx)를 다시 불러와 17개 본과 머리 본 가중치 100%를 확인했습니다. 기준 자세에서 높이 146.47cm 위의 가이드 정점 76,033개가 탈 안에 들어갔습니다. 턱 쪽 여유는 최소 7.8mm, 뒤로 묶은 머리 쪽은 15.9mm였습니다.
+
+UE에서 SK_Rabbit이 SK_Figure의 머리 본을 따라가는지, 가이드를 숨기거나 탈만 벗길 때 표시 상태가 바뀌는지 확인했습니다. 카메라는 전신에서 탈의 높이까지 포함하며, 얼굴 확대는 머리 위치를 따라갑니다.
+
+FBX 왕복 검사에서 귀에 16개 모프 타깃을 추가한 뒤에도 17개 본의 기준 변환과 얼굴 정점이 유지됐습니다. UE가 기존 FBX 바인드 포즈에 변형기가 모두 들어 있지 않다는 경고를 냈고, 이어서 유효한 포즈를 찾아 16개 타깃을 불러왔습니다. **Stand → Squat** 중 뿌리와 끝의 각도 크기를 더한 최댓값은 선 귀 0.108rad, 접힌 귀 0.224rad였습니다. 일시정지 중 값이 유지됐고 재개 2초 후 양쪽 모두 0.001rad 아래로 줄었습니다. [귀 움직임](../Saved/Films/Ears.mp4)
+
+## 패드 누름
+
+[누름 녹화 검사](../Source/AstraHip/Tests/CoastMotionCapture.cpp)는 기본 자세에서 양쪽 사선과 측면을 차례로 보여 줍니다. 입력한 위치가 앞면이면 누르기를 거부하며, 고정 입자의 이동 오차와 해제 후 복원을 검사합니다. 접촉점이 들어간 거리는 정지 위치를 기준으로 하며 머티리얼 표면에 해당하는 사면체 보간값과 스키닝 가중치에서 추정합니다. 실제 인체의 물성 측정값은 아닙니다.
+
+30fps로 촬영한 세 구간 모두 최대 눌림은 26.7mm였습니다. 놓은 뒤 처음 바깥쪽으로 튀어나온 거리는 약 2.8mm였고, 각 구간 마지막 프레임에서 남은 오차는 0.01mm 미만이었습니다. 고정 입자 오차는 소수점 다섯 자리에서 0.00000cm였습니다. 그래프는 촬영한 PNG와 같은 프레임의 접촉점 변위를 [후처리 스크립트](../Tools/pressure_trace.py)에서 합성합니다.
+
+[측정 영상](../Saved/Films/PressureMeasured.mp4) · [UE 원본](../Saved/Films/Pressure.mp4) · [측정 기록](../Saved/PressFrames/Motion.csv)
+
 ## 같은 각도에서 본 앞면
 
 | 기본 자세 | 다리 들기 | 무릎 굽히기 |
@@ -47,10 +65,20 @@ SK_Guide는 정점 180,294개, 삼각형 357,720개로 이루어진 하나의 �
 | 항목 | 결과 |
 | --- | --- |
 | AstraHip.Flesh.Cages | 사면체 720개의 방향과 공간 보간을 확인했습니다. 앞면과 정중선의 탄성 변형 가중치는 0입니다. |
-| AstraHip.Play.RenderedStudy | 재질 12개, 물 분사와 집광, UI 동작 16개와 슬라이더, 네 자세, 전신 가이드, 카메라, 일시정지, 초기화와 물리 반응을 검사했습니다. |
+| AstraHip.Play.RenderedStudy | 물줄기를 포함한 재질 19개, 버튼 24개와 슬라이더, 네 자세, 전신 가이드, 토끼탈, 카메라, 일시정지, 초기화와 물리 반응을 검사했습니다. |
 | GPU 변형 | 최종 LOD 0에서 정점 14,610개가 후면 변형을 받습니다. |
-| Pulse | 무릎을 굽힌 자세에서 자유 입자와 해당 입자의 본 기반 목표 위치 사이의 최대 거리가 3.7947cm까지 증가한 후 3.3719cm로 줄었습니다. 고정 입자의 오차는 소수점 네 자리에서 0.0000cm였습니다. 이 값은 내부 입자 기준이며 화면의 표면 이동량과 다릅니다. |
+| Pulse | 고정 간격 검사에서 무릎을 굽힌 자세의 자유 입자와 해당 입자의 본 기반 목표 위치 사이의 최대 거리가 3.79cm까지 증가한 후 3.37cm로 줄었습니다. 고정 입자의 오차는 소수점 네 자리에서 0.0000cm였습니다. 이 값은 내부 입자 기준이며 화면의 표면 이동량과 다릅니다. |
 
 다른 구도도 [기본 측면](../Saved/Frames/Side.png), [정면 체중 이동](../Saved/Frames/Front.png), [사선](../Saved/Frames/Oblique.png), [후면](../Saved/Frames/Rear.png), [다리 들기 전신](../Saved/Frames/Stride.png), [무릎 굽히기 전신](../Saved/Frames/Squat.png), [젖음 0%](../Saved/Frames/Dry.png), [젖음 100%](../Saved/Frames/Wet.png)에서 비교할 수 있습니다.
+
+## 분사와 녹화
+
+[주스 분사](../Saved/Frames/JuiceFlight.png) 후 [Water를 선택한 화면](../Saved/Frames/JuiceFilm.png)에서 주스의 색이 남습니다. [단독 녹화](../Saved/Films/YellowFruitJuice.mp4)에서는 물과 같은 흐름 설정으로 두 차례 분사합니다.
+
+[연속 녹화 검사](../Saved/Tests/CaptureFourPours/index.json)에서 90프레임씩 진흙, 연유, 노란 과일 주스, 물을 차례로 선택합니다. 장면을 초기화하지 않고 각 구간의 마지막 0.2초에 들어갈 때 누적 접촉 수와 재료별 잔류 상태를 검사합니다. 진흙과 연유의 색과 요철 위에 주스와 물의 투명한 막이 겹칩니다. 물이 오염물을 제거하는 기능은 포함하지 않습니다. [한글 재료명 포함](../Saved/Films/FourPours_KO.mp4) · [원본](../Saved/Films/FourPours.mp4)
+
+한 번씩 분사했을 때 모델에 닿은 지점 수는 [모래](../Saved/Frames/Sand.png) 19개, [진흙](../Saved/Frames/Mud.png) 16개, [거품](../Saved/Frames/Foam.png) 15개, [물](../Saved/Frames/Water.png) 29개, [연유](../Saved/Frames/Milk.png) 22개였습니다. 버튼과 달리 직접 위치를 지정하는 경로는 전신 화면의 상의에 물을 뿌려 검사했습니다. [자세 변경 후의 연유](../Saved/Frames/MilkStep.png), 일시정지 중 표면 시간 고정, 초기화 후 자국 수 0을 확인했습니다.
+
+[녹화 검사](../Saved/Tests/Capture/index.json)는 재생 시작 전 45프레임 동안 렌더를 안정시킵니다. [연유 영상](../Saved/Films/CondensedMilk.mp4)은 30fps 고정 간격으로 분사, 카메라 회전, 다리 들기, 기본 자세 복귀를 담습니다. 녹화와 자동 검증은 창을 띄우지 않는 UE 렌더링을 사용합니다.
 
 [실행 방법](../README.md)에 따라 다시 검증하면 Saved 아래에 새 이미지와 보고서가 생성됩니다. 포즈와 입력은 엔진 내부 이벤트를 사용했습니다. 데스크톱에서 마우스와 키보드를 직접 조작하는 검사나 배포용 패키지 검사는 수행하지 않았습니다.

@@ -17,15 +17,37 @@
 | 화면을 왼쪽 버튼으로 드래그 / 휠 | 수평·수직으로 카메라 회전 / 줌 |
 | Detail / Full body | 하반신 확대 / 전신 동세 보기 |
 | Guide | 전신 보기에서만 머리, 상체, 팔과 손, 종아리와 발을 포함하는 보조 메시 표시 전환 |
+| H | 얼굴 확대와 전신 보기 전환. 기본 측면 확대에서 시작하면 사선으로 얼굴을 보여 줍니다. |
+| B | 토끼 인형탈 착용·해제. 처음에는 착용 상태이며 전신과 얼굴 확대에서 보입니다. |
+| Z / X 길게 누르기 | 후면 화면 기준 왼쪽 / 오른쪽을 패드로 누르기. 놓으면 복원됩니다. |
+| 마우스 가운데 버튼 길게 누르기 | 후면에서 누를 지점 선택. 한 번에 한 지점만 활성화됩니다. |
 | Skin wetness / Change over time | 젖음 강도 설정 / 영역의 주기적 변화. 변화가 켜지면 슬라이더 값은 상한입니다. |
-| 1 / 2 / 3 / 4 / 5 | 숫자 1~5로 모래, 진흙, 목욕 거품, 물, 연유 선택 |
-| F | 현재 구도에서 한 번 뿌리기 |
+| Sand / Mud / Foam / Water / Condensed milk / Yellow fruit juice | 숫자 1~6으로 모래, 진흙, 목욕 거품, 물, 연유, 노란 과일 주스 선택 |
+| Spray 또는 F | 현재 구도에서 한 번 뿌리기 |
 | 마우스 오른쪽 버튼 누른 채 드래그 | 피부와 수영복에서 원하는 위치에 연속 분사 |
-| C | 다른 설정을 유지하고 입자와 표면 잔여물 지우기 |
+| Clear 또는 C | 다른 설정을 유지하고 입자와 표면 잔여물 지우기 |
 | Pulse | 짧게 무게중심을 내렸다가 복귀시켜 잔동작 관찰 |
 | Pause 또는 Space | 시뮬레이션과 재질 시간 정지·재개. 정지 중에도 카메라 조작 가능 |
-| Reset all | 자세와 연조직, 젖음 초기화. 카메라 구도 유지 |
+| Reset all | 자세와 연조직, 젖음, 분사 흔적 초기화. 가이드와 토끼탈을 켜고 카메라 구도 유지 |
 | Reset view 또는 Home | 기본 측면 확대 구도로 복귀 |
+
+## 누름과 복원
+
+**Detail → Rear**를 고른 뒤 왼쪽 버튼으로 살짝 돌려 후면 사선 구도를 잡습니다. **Z** 또는 **X**를 1초 정도 누른 뒤 놓습니다. 마우스 가운데 버튼으로 수영복이나 피부 위 지점을 직접 누를 수도 있습니다. 앞쪽과 정중선, 변형이 제한된 가장자리는 입력을 받지 않습니다. **Space**로 누른 상태를 정지하고 카메라를 돌려 단면의 변화를 확인하세요. **Reset all**로 누름과 남은 진동을 지울 수 있습니다.
+
+[Chaos Flesh 접촉 코드](Source/AstraHip/Volume/CoastFleshComponent.cpp)는 선택한 쪽의 자유 입자에만 패드 깊이와 거리에 따른 제약을 걸고, 누르는 동안에도 피부와 옷이 같은 사면체를 따라가게 합니다. 버튼을 놓으면 제약이 풀리며 기존 솔버가 복원과 감쇠를 계산합니다. 패드는 접촉 위치를 보여 주는 메시이며 실제 압력 센서나 강체 충돌을 사용하지 않습니다.
+
+[측정 그래프를 넣은 영상](Saved/Films/PressureMeasured.mp4) · [원본 영상](Saved/Films/Pressure.mp4) · [프레임별 수치](Saved/PressFrames/Motion.csv)
+
+## 토끼 인형탈
+
+실행 후 **H**를 누르면 [인형탈의 얼굴과 털](Saved/Frames/RabbitAngle.png)을 볼 수 있습니다. 마우스 왼쪽 버튼으로 돌리고 휠로 확대하세요. **B**로 탈을 벗겨 같은 각도에서 원래 모델과 비교할 수 있습니다. **H**를 다시 누르면 귀 끝부터 발까지 보이는 전신 구도로 돌아갑니다.
+
+[SK_Rabbit](Content/Coast/Figure/SK_Rabbit.uasset)은 기존 하체의 머리 본을 따라가는 별도 메시입니다. 충돌과 연조직 계산에는 참여하지 않습니다. 짧은 털의 윤곽은 메시로 만들고 [플러시 텍스처](Art/Surfaces/T_Plush.png)를 [천 재질](Art/Shaders/Plush.hlsl)의 색, 표면 노멀과 거칠기에 반영했습니다. [생성 프롬프트](Art/Surfaces/PlushPrompt.json)와 [Blender 미리보기](Art/Studies/Rabbit.png)도 보관했습니다.
+
+**H**를 누르고 **Shift → Squat → Stand**로 바꾸면 [귀의 잔동작](Saved/Films/Ears.mp4)을 볼 수 있습니다. [귀 스프링](Source/AstraHip/Motion/CoastEars.cpp)은 머리의 가속도에 따라 뿌리와 끝의 휨을 따로 계산합니다. 접힌 귀는 더 천천히 반응합니다. 안감과 털도 같은 곡선을 따라 휘며 털 한 올마다 물리를 계산하지 않습니다.
+
+인형탈 녹화는 `.\Tools\Record.ps1 -Study Ears`, 누름 녹화는 `.\Tools\Record.ps1 -Study Pressure`로 다시 실행합니다. 두 스크립트 모두 FFmpeg와 FFprobe가 필요합니다. 누름 영상의 그래프는 FFmpeg의 ass 필터와 맑은 고딕이 있는 환경에서 `python Tools/pressure_trace.py`를 실행해 만듭니다. 그래프는 누르기 전 위치를 0mm로 하며 음수는 놓았을 때 바깥쪽으로 튀어나온 거리입니다.
 
 ## 물방울과 빛
 
@@ -34,6 +56,29 @@
 [물방울 셰이더](Art/Shaders/WaterOptics.hlsl)는 방울의 높이와 물의 굴절률(1.333)을 사용해 피부색과 모공, 원단 무늬를 읽는 위치를 옮깁니다. 태양 방향으로부터 굴절된 빛이 닿는 자리를 구하고 집광 범위를 근사합니다. 피부와 원단은 원래 조명을 유지합니다. 반사광은 해변 파노라마와 태양을 사용합니다. 물방울마다 주변 물체의 그림자나 다중 굴절을 추적하지는 않습니다.
 
 `M_Skin`, `M_Swim`, `M_Trim`의 `WaterFocus` 기본값은 1입니다. 0으로 설정하면 굴절과 반사를 유지한 채 집광만 끌 수 있습니다. `.\Tools\Author.ps1 -WaterOnly`로 이 세 재질과 공중 물줄기용 `M_WaterJet`만 다시 저장할 수 있습니다.
+
+## 재료 비교와 녹화
+
+**Yellow fruit juice** 또는 **6**으로 맑은 노란 과일 주스를 고릅니다. **F**로 한 번 뿌리거나 마우스 오른쪽 버튼을 누른 채 드래그합니다. 주스는 물의 분사 간격, 중력, 튀는 속도와 표면 흐름 설정을 공유합니다. 막이 얇아지면 아래 무늬가 더 뚜렷이 보이며, 두꺼운 방울에서는 파란빛을 더 많이 흡수해 노란색이 진해집니다. 재료를 바꿔도 이미 뿌린 주스는 원래 색을 유지합니다.
+
+[노란 과일 주스 영상](Saved/Films/YellowFruitJuice.mp4)은 `.\Tools\Record.ps1 -Study YellowFruitJuice`로 다시 녹화할 수 있습니다. 조작 패널을 숨기고 두 번 분사하는 과정을 9초간 촬영합니다.
+
+[네 재료 연속 영상](Saved/Films/FourPours_KO.mp4)은 진흙, 연유, 노란 과일 주스, 물을 3초씩 같은 장면에서 보여 줍니다. 중간에 초기화하지 않습니다. 마지막 물은 진흙과 연유 위에 투명한 층을 만들며, 흙을 녹이거나 씻어 내는 과정은 계산하지 않습니다.
+
+```powershell
+.\Tools\Record.ps1 -Study FourPours
+python .\Tools\pour_labels.py
+```
+
+첫 명령은 [12초짜리 원본](Saved/Films/FourPours.mp4)을 저장합니다. 두 번째 명령은 같은 원본 프레임에 한글 재료명과 순서를 넣어 별도의 영상으로 인코딩합니다. 맑은 고딕과 FFmpeg의 ass 필터가 필요합니다.
+
+왼쪽 아래 패널에서 **Condensed milk**를 선택하고 **Spray**를 누릅니다. **Step**으로 다리를 들어 올리거나 화면을 돌리면 연유가 표면에 붙어 있는 모습을 확인할 수 있습니다. **Clear**로 지운 뒤 같은 위치에 **Water**를 뿌려 비교합니다. **Pause**는 물리, 분사, 흐름을 함께 멈춥니다.
+
+[분사 코드](Source/AstraHip/Surface/CoastSpray.cpp)는 포즈가 적용된 LOD 0의 피부와 수영복 삼각형에 광선을 쏘고, 충돌 위치와 표면을 따른 중력 방향을 기준 자세의 좌표로 변환합니다. 비행 중에는 중력 가속도와 비행 시간으로 경로를 계산합니다. [접촉 셰이더](Art/Shaders/Impact.hlsl)는 재료당 최대 56개, 전체 최대 160개 자국의 경과 시간, 반경, 흐름 길이와 감쇠를 사용해 색과 노멀, 거칠기, 반사를 조절합니다. 물은 얇고 빨리 흐르며, 연유는 천천히 늘어나다 끝에 두꺼운 방울이 맺힙니다. 모래는 입자, 진흙은 뭉침, 거품은 기포의 차이를 표현합니다.
+
+비행 목표는 발사 순간의 스키닝된 표면으로 정합니다. 빠르게 움직이는 중에는 착지 위치와 약간의 차이가 날 수 있습니다. 표면 흐름은 처음 닿은 방향에 기반한 근사입니다. 액체의 전체 부피, 서로 다른 물질 사이의 혼합, 바닥의 잔류물은 계산하지 않습니다. 분사로 인한 힘은 Chaos Flesh에 전달하지 않습니다.
+
+[녹화 스크립트](Tools/Record.ps1)를 실행하면 현재 UE 프로젝트의 Beach 맵에서 270프레임을 순서대로 캡처하고 FFmpeg로 [9초짜리 1080p 영상](Saved/Films/CondensedMilk.mp4)을 만듭니다. FFmpeg와 FFprobe가 PATH에 있어야 하며, PNG는 Saved/MilkFrames에 남습니다.
 
 ## 앞면 확인하기
 
@@ -58,7 +103,7 @@
 .\Tools\Verify.ps1
 ```
 
-`Author.ps1`은 재질과 해변 맵을 다시 저장하고 원본이 변경된 메시와 텍스처를 가져옵니다. 기존 위젯 트리는 보존합니다. `-MaterialsOnly`로 재질만 교체하거나 `-RebuildPosePanel`로 위젯 배치까지 초기화할 수 있습니다. 검증 보고서는 `Saved/Tests/Coast/index.json`, 실제 게임 화면은 `Saved/Frames`, 로그는 `Saved/Logs`에 생성됩니다.
+`Author.ps1`은 재질과 해변 맵을 다시 저장하고 원본이 변경된 메시와 텍스처를 가져옵니다. 기존 위젯 트리는 보존합니다. `-SprayOnly`는 분사 재질을 저장하고 기존 포즈 위젯에 재료 패널이 없으면 추가합니다. `-MaterialsOnly`로 재질만 교체하거나 `-RebuildPosePanel`로 위젯 배치까지 초기화할 수 있습니다. 검증 보고서는 `Saved/Tests/Coast/index.json`, 실제 게임 화면은 `Saved/Frames`, 로그는 `Saved/Logs`에 생성됩니다.
 
 모델의 절차적 원본을 바꿀 때만 아래 두 명령을 먼저 실행합니다. 첫 명령은 Blender 파일과 FBX, 미리보기를 다시 생성합니다. 두 번째 명령은 내보낸 두 FBX의 본과 좌표, UV를 검사합니다.
 
@@ -66,6 +111,13 @@
 $blender = 'C:\Program Files\Blender Foundation\Blender 5.2\blender.exe'
 & $blender -b --factory-startup --python-exit-code 2 --python .\Tools\Figure.py -- --preview
 & $blender -b --factory-startup --python-exit-code 2 --python .\Tools\FigureInspect.py
+```
+
+인형탈만 수정하려면 기존 Figure.blend를 읽는 [전용 생성 코드](Tools/Rabbit.py)를 실행한 뒤 UE에 적용합니다. 아래 명령은 원본 신체 파일을 그대로 유지합니다. 배경 셰이더만 바꿨을 때는 `Author.ps1 -HorizonOnly`를 사용합니다.
+
+```powershell
+& $blender -b --factory-startup --python-exit-code 2 --python .\Tools\Rabbit.py -- --preview
+.\Tools\Author.ps1 -RabbitOnly
 ```
 
 아래 명령으로 솔리드 렌더를 갱신한 뒤 메시와 공유 스켈레톤만 UE에 반영할 수 있습니다. 기존 재질로 메시만 교체할 때는 `-MeshesOnly`를 씁니다. 보조 모델과 피부만 다시 만들려면 Figure.py에 `--follower-only`를, SolidStudy.py에 `--full`을 전달한 뒤 `Author.ps1 -FollowerOnly`를 실행합니다. `Verify.ps1 -Offline`은 1/30초 간격으로 시뮬레이션하며 그래픽 메모리가 부족할 때 테스트가 시작되도록 대기 기준과 그림자 해상도를 낮춥니다.
