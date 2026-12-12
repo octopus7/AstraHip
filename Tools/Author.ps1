@@ -1,4 +1,5 @@
-param([switch]$RebuildPosePanel, [switch]$MaterialsOnly, [switch]$MeshesOnly, [switch]$FollowerOnly, [switch]$SprayOnly, [switch]$RabbitOnly, [switch]$HorizonOnly, [switch]$WaterOnly)
+param([switch]$RebuildPosePanel, [switch]$MaterialsOnly, [switch]$MeshesOnly, [switch]$FollowerOnly, [switch]$SprayOnly, [switch]$RabbitOnly, [switch]$HorizonOnly, [switch]$WaterOnly, [switch]$BikiniOnly)
+if ($BikiniOnly -and ($WaterOnly -or $HorizonOnly -or $RabbitOnly -or $SprayOnly -or $MaterialsOnly -or $MeshesOnly -or $FollowerOnly -or $RebuildPosePanel)) { throw 'Use -BikiniOnly by itself.' }
 if ($WaterOnly -and ($HorizonOnly -or $RabbitOnly -or $SprayOnly -or $MaterialsOnly -or $MeshesOnly -or $FollowerOnly -or $RebuildPosePanel)) { throw 'Use -WaterOnly by itself.' }
 if ($HorizonOnly -and ($RabbitOnly -or $SprayOnly -or $MaterialsOnly -or $MeshesOnly -or $FollowerOnly -or $RebuildPosePanel)) { throw 'Use -HorizonOnly by itself.' }
 if ($RabbitOnly -and ($SprayOnly -or $MaterialsOnly -or $MeshesOnly -or $FollowerOnly -or $RebuildPosePanel)) { throw 'Use -RabbitOnly by itself.' }
@@ -18,6 +19,7 @@ if ($SprayOnly) { $authorArgs += '-CoastSprayOnly' }
 if ($RabbitOnly) { $authorArgs += '-CoastRabbitOnly' }
 if ($HorizonOnly) { $authorArgs += '-CoastHorizonOnly' }
 if ($WaterOnly) { $authorArgs += '-CoastWaterOnly' }
+if ($BikiniOnly) { $authorArgs += '-CoastBikiniOnly' }
 & $ueCmd @authorArgs | Select-String -Pattern 'Error:|Warning:|executed successfully|COMPLETED|COAST_CONTENT_SAVED|Success -'
 if ($LASTEXITCODE -ne 0 -or !(Select-String -LiteralPath $buildLog -SimpleMatch 'COAST_CONTENT_SAVED' -Quiet)) {
     throw "Content generation failed. See $buildLog"

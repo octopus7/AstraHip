@@ -15,6 +15,7 @@
 #include "Materials/Material.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "MaterialShared.h"
+#include "Rendering/SkeletalMeshRenderData.h"
 #include "ShaderCompiler.h"
 #include "UnrealClient.h"
 #include "Misc/AutomationTest.h"
@@ -51,6 +52,65 @@ namespace CoastCheck
                 FPaths::ProjectSavedDir()/TEXT("Frames")/(FString(File)+TEXT(".png"))),bShowUI,false);
         }
 
+        // The FBX importer can remove tiny faces and split render vertices at
+        // every UV seam. Test actual runtime indices after joining by position.
+        bool SkinContinuity(USkeletalMeshComponent* Leader, USkeletalMeshComponent* Guide)
+        {
+            TMap<FVector3f,uint32> Points;
+            TMap<uint64,FIntPoint> Edges;
+            TArray<FVector3f> Normals;
+            int32 Shared=0, Sharp=0;
+            for (USkeletalMeshComponent* Part : {Leader,Guide})
+            {
+                const auto& Lod=Part->GetSkeletalMeshAsset()->GetResourceForRendering()->LODRenderData[0];
+                const auto& Positions=Lod.StaticVertexBuffers.PositionVertexBuffer;
+                const auto& Basis=Lod.StaticVertexBuffers.StaticMeshVertexBuffer;
+                if (!Test.TestTrue(TEXT("CPU surface data available"),Positions.GetVertexData() && Basis.GetTangentData())) return false;
+                TArray<uint32> Indices;
+                Lod.MultiSizeIndexContainer.GetIndexBuffer(Indices);
+                TSet<uint32> Boundary;
+                const uint32 Previous=Points.Num();
+                for (const FSkelMeshRenderSection& Section : Lod.RenderSections)
+                {
+                    if (Section.MaterialIndex!=Part->GetMaterialIndex(TEXT("Skin"))) continue;
+                    const uint32 End=Section.BaseIndex+3*Section.NumTriangles;
+                    for (uint32 I=Section.BaseIndex; I<End; I+=3)
+                    {
+                        uint32 Corner[3];
+                        for (uint32 J=0; J<3; ++J)
+                        {
+                            const uint32 Index=Indices[I+J];
+                            const FVector3f P=Positions.VertexPosition(Index);
+                            const FVector3f N(Basis.VertexTangentZ(Index));
+                            uint32 Id=Points.FindOrAdd(P,Normals.Num());
+                            if (Id==uint32(Normals.Num())) Normals.Add(N);
+                            else if (P.Z<142.f && !Normals[Id].Equals(N,.001f)) ++Sharp;
+                            if (Id<Previous) Boundary.Add(Id);
+                            Corner[J]=Id;
+                        }
+                        for (uint32 J=0; J<3; ++J)
+                        {
+                            // Eye and mouth rims on the head are intentionally open.
+                            if (Positions.VertexPosition(Indices[I+J]).Z>=142.f ||
+                                Positions.VertexPosition(Indices[I+(J+1)%3]).Z>=142.f) continue;
+                            const uint32 A=Corner[J], B=Corner[(J+1)%3];
+                            const uint64 Edge=(uint64(FMath::Min(A,B))<<32)|FMath::Max(A,B);
+                            FIntPoint& Uses=Edges.FindOrAdd(Edge,FIntPoint::ZeroValue);
+                            ++Uses[A<B ? 0 : 1];
+                        }
+                    }
+                }
+                Shared+=Boundary.Num();
+            }
+            int32 Open=0;
+            for (const auto& Pair : Edges) Open+=Pair.Value!=FIntPoint(1,1);
+            Test.AddInfo(FString::Printf(TEXT("Skin: %d matched vertices, %d unpaired edges, %d normal discrepancies"),Shared,Open,Sharp));
+            Test.TestEqual(TEXT("Waist and calf seams"),Shared,80);
+            Test.TestEqual(TEXT("Every body edge has an opposite edge"),Open,0);
+            Test.TestEqual(TEXT("Smooth skin across UV and mesh seams"),Sharp,0);
+            return true;
+        }
+
         bool Assets(ACoastStage* Scene)
         {
             if (!Test.TestTrue(TEXT("Solver initialized"),Scene->IsReady())
@@ -71,6 +131,16 @@ namespace CoastCheck
             USkeletalMesh* Mesh = A->GetSkeletalMeshAsset();
             USkeletalMesh* Proxy = B->GetSkeletalMeshAsset();
             if (!Mesh || !Proxy) { Test.AddError(TEXT("Incomplete rig")); return false; }
+            Test.TestEqual(TEXT("Beach leader"),Mesh->GetName(),FString(TEXT("SK_Bikini")));
+            Test.TestEqual(TEXT("Beach follower"),Proxy->GetName(),FString(TEXT("SK_BikiniGuide")));
+            for (USkeletalMesh* Part : {Mesh,Proxy})
+            {
+                const auto* Data=Part->GetResourceForRendering();
+                if (!Test.TestTrue(TEXT("Atlas and moving film UVs"),Data && Data->LODRenderData.Num()
+                    && Data->LODRenderData[0].GetNumTexCoords()==2
+                    && Data->LODRenderData[0].StaticVertexBuffers.StaticMeshVertexBuffer.GetUseFullPrecisionUVs())) return false;
+            }
+            if (!SkinContinuity(A,B)) return false;
             Test.TestTrue(TEXT("Independent mesh and shared skeleton"),Mesh!=Proxy && Mesh->GetSkeleton()==Proxy->GetSkeleton());
             auto* Mask=Scene->Rabbit.Get();
             auto* Hood=Mask ? Mask->GetSkeletalMeshAsset():nullptr;
@@ -98,14 +168,22 @@ namespace CoastCheck
             }
             Test.TestTrue(TEXT("One skin instance drives both meshes"),B->GetMaterialIndex(TEXT("Skin"))!=INDEX_NONE &&
                 B->GetMaterial(B->GetMaterialIndex(TEXT("Skin")))==A->GetMaterial(A->GetMaterialIndex(TEXT("Skin"))));
-            for (const TCHAR* Label : {TEXT("Skin"),TEXT("Swim"),TEXT("Trim"),TEXT("Hair"),TEXT("Lips"),TEXT("White"),TEXT("Iris"),TEXT("Dark")})
-                Test.TestTrue(FString(TEXT("Follower material "))+Label,B->GetMaterialIndex(Label)!=INDEX_NONE);
+            for (const TCHAR* Label : {TEXT("Skin"),TEXT("Swim"),TEXT("Hair"),TEXT("Eyes"),TEXT("Mouth")})
+            {
+                const int32 Index = B->GetMaterialIndex(Label);
+                UMaterialInterface* Mat = Index != INDEX_NONE ? B->GetMaterial(Index) : nullptr;
+                Test.TestTrue(FString(TEXT("Follower material "))+Label,Mat && Mat->GetMaterial() &&
+                    Mat->GetMaterial()->GetName()==FString(TEXT("M_Bikini"))+Label);
+                if (A->GetMaterialIndex(Label)!=INDEX_NONE)
+                    Test.TestTrue(FString(TEXT("Shared atlas material "))+Label,Mat==A->GetMaterial(A->GetMaterialIndex(Label)));
+            }
             for (const TCHAR* Label : {TEXT("Plush"),TEXT("Blush"),TEXT("Cocoa"),TEXT("Glass"),TEXT("Gleam"),TEXT("Berry"),TEXT("Ribbon")})
                 Test.TestTrue(FString(TEXT("Mascot material "))+Label,Mask->GetMaterialIndex(Label)!=INDEX_NONE);
-            for (const TCHAR* Label : {TEXT("Skin"),TEXT("Swim"),TEXT("Trim"),TEXT("Hair"),TEXT("Lips"),TEXT("White"),TEXT("Iris"),TEXT("Dark"),TEXT("Horizon"),TEXT("Shore"),TEXT("Spray"),TEXT("WaterJet"),
+            for (const TCHAR* Label : {TEXT("BikiniSkin"),TEXT("BikiniSwim"),TEXT("BikiniHair"),TEXT("BikiniEyes"),TEXT("BikiniMouth"),TEXT("Horizon"),TEXT("Shore"),TEXT("Spray"),TEXT("WaterJet"),
                  TEXT("Plush"),TEXT("Blush"),TEXT("Cocoa"),TEXT("Glass"),TEXT("Gleam"),TEXT("Berry"),TEXT("Ribbon")})
             {
-                FString Path = FString::Printf(TEXT("/Game/Coast/Materials/M_%s.M_%s"),Label,Label);
+                const TCHAR* Folder = FString(Label).StartsWith(TEXT("Bikini")) ? TEXT("Bikini") : TEXT("Materials");
+                FString Path = FString::Printf(TEXT("/Game/Coast/%s/M_%s.M_%s"),Folder,Label,Label);
                 UMaterial* Asset = LoadObject<UMaterial>(nullptr,*Path);
                 if (!Test.TestNotNull(Path,Asset)) return false;
                 FMaterialResource* Resource = Asset->GetMaterialResource(GMaxRHIShaderPlatform);
@@ -437,6 +515,23 @@ namespace CoastCheck
             case 73:
                 Press(TEXT("Rinse"));
                 Test.TestEqual(TEXT("Clear removes juice"),S->Spray->Deposits(),0); break;
+            case 74:
+                Press(TEXT("Reset")); Press(TEXT("Full")); Press(TEXT("Front"));
+                if (S->IsSelected(TEXT("Rabbit"))) S->Action(TEXT("Rabbit"));
+                break;
+            case 75:
+                if (TickCount<24) return false;
+                Shot(TEXT("AtlasFront"),false); break;
+            case 76:
+                Press(TEXT("Angle")); Press(TEXT("Step")); break;
+            case 77:
+                if (Age<1.f || TickCount<24) return false;
+                Shot(TEXT("AtlasStep"),false); break;
+            case 78:
+                Press(TEXT("Stand")); S->Action(TEXT("Portrait")); break;
+            case 79:
+                if (Age<1.f || TickCount<24) return false;
+                Shot(TEXT("AtlasFace"),false); break;
             default: return true;
             }
             Start=Now;

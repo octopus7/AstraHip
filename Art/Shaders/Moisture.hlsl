@@ -1,4 +1,4 @@
-// UV0 follows the rest surface. The leg seams differ by 2 U, the waist by 4.
+// The flow chart follows the rest surface. Leg seams differ by 2 U, the waist by 4.
 // After FBX import V = 1 - height_cm / 32, so increasing V runs downward.
 // Output: thin film slopes XY, damp skin Z, raised water W.
 // Bead carries signed cap coordinates, radius in cm and inverse elongation.

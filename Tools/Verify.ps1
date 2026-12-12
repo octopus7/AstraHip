@@ -20,7 +20,7 @@ if ($report.LastWriteTime -lt $testStart) { throw 'Report is stale.' }
 $summary = Get-Content -LiteralPath $report.FullName -Raw | ConvertFrom-Json
 $summary.tests | Select-Object fullTestPath,state,warnings,errors | Format-Table
 if ($summary.failed -or $summary.notRun -or ($summary.succeeded + $summary.succeededWithWarnings -lt 2)) { throw "UE tests failed. See $testLog" }
-foreach ($frameName in 'Side','Front','Stride','Squat','Dry','Wet','Oblique','Fit','FitStep','FitSquat','Rear','BodyFront','BodyRear','BodyAngle','Sand','Mud','Foam','Water','Milk','MilkStep','RabbitFront','RabbitAngle','RabbitRear','Unmasked','Drops','DropsUnfocused','DropsReverse','WaterFlight','JuiceFlight','JuiceFilm') {
+foreach ($frameName in 'Side','Front','Stride','Squat','Dry','Wet','Oblique','Fit','FitStep','FitSquat','Rear','BodyFront','BodyRear','BodyAngle','Sand','Mud','Foam','Water','Milk','MilkStep','RabbitFront','RabbitAngle','RabbitRear','Unmasked','Drops','DropsUnfocused','DropsReverse','WaterFlight','JuiceFlight','JuiceFilm','AtlasFront','AtlasStep','AtlasFace') {
     $frame = Get-Item -LiteralPath "$shots\$frameName.png"
     if ($frame.LastWriteTime -lt $testStart -or $frame.Length -lt 20000) { throw "Invalid render for $frameName" }
 }
@@ -45,7 +45,7 @@ try {
     $withoutFocus.Dispose()
 }
 if ($Offline) {
-    # The fixed-step burst crosses a dark strip of fabric before it lands.
+    # The fixed-step burst crosses the left hip before it lands.
     # Check the jet itself, independently of the surface marks and hit count.
     $flight = [System.Drawing.Bitmap]::new("$shots\WaterFlight.png")
     $settled = [System.Drawing.Bitmap]::new("$shots\Water.png")
@@ -60,7 +60,7 @@ if ($Offline) {
             }
         }
         Write-Output "Water jet visible in $litRows of 36 scanlines"
-        if ($litRows -lt 18) { throw 'The airborne water jet is missing or too faint on the fabric.' }
+        if ($litRows -lt 18) { throw 'The airborne water jet is missing or too faint.' }
     } finally {
         $flight.Dispose()
         $settled.Dispose()

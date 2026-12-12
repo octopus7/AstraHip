@@ -1,0 +1,5 @@
+{
+  "method": "Built-in image_gen",
+  "texture": "/Game/Coast/Bikini/T_BikiniDermis",
+  "prompt": "Use case: photorealistic-natural. Create a single seamless 2048x2048 square PBR diffuse ALBEDO texture tile for realistic game art. A flat cross-polarized dermatological scan, 18 cm square of lightly sunkissed adult forearm skin filling the frame edge to edge, viewed straight down. Subtle warm honey-peach sandy tone close to sRGB #c7896b. Fine natural pigmentation and pores, faint soft cool and rosy vascular mottling at varied scales, very sparse tiny light freckles and only a few slightly darker pinpoints. Retain natural microscopic irregularity with an even understated complexion. A flat material swatch, completely anonymous, only texture. No contours or recognizable limb, no anatomy, no whole person, no hair, makeup, droplets, shadow, specular reflection, sculpted relief, directional shading, vignetting, noise grain, fabric, large blemishes, rough leather, labels, lines, borders or lettering. Keep the illumination completely uniform into the corners, tiling in both axes, no horizon or focal point. Crisp scannable detail, no blur."
+}

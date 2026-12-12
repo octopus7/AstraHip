@@ -2,6 +2,8 @@
 
 성인 하반신 모델의 포즈에 따라 후면 연조직이 얼마나 움직이고 감쇠하는지 확인하는 데모입니다. 기본 화면은 허리와 무릎 사이를 담은 측면입니다. **3/4**를 누르면 골반 앞면과 수영복의 옆선을 한 번에 볼 수 있습니다.
 
+Beach 맵의 기본 인물은 제공된 두 GLB에서 제작한 [SK_Bikini](Content/Coast/Bikini/SK_Bikini.uasset)와 [SK_BikiniGuide](Content/Coast/Bikini/SK_BikiniGuide.uasset)입니다. **Full body**를 선택하고 **B**로 탈을 벗기면 [정면](Saved/Frames/AtlasFront.png)과 [다리 들기](Saved/Frames/AtlasStep.png)를 볼 수 있습니다. **H**로 [얼굴](Saved/Frames/AtlasFace.png)을 확대합니다. 아래의 기존 녹화 영상은 교체 전 모델로 촬영했습니다.
+
 ## 실행
 
 - [OpenEditor.cmd](OpenEditor.cmd)로 언리얼 에디터에서 [Beach 맵](Content/Coast/Beach.umap)을 엽니다. 플레이 버튼으로 시뮬레이션을 시작합니다.
@@ -55,7 +57,7 @@
 
 [물방울 셰이더](Art/Shaders/WaterOptics.hlsl)는 방울의 높이와 물의 굴절률(1.333)을 사용해 피부색과 모공, 원단 무늬를 읽는 위치를 옮깁니다. 태양 방향으로부터 굴절된 빛이 닿는 자리를 구하고 집광 범위를 근사합니다. 피부와 원단은 원래 조명을 유지합니다. 반사광은 해변 파노라마와 태양을 사용합니다. 물방울마다 주변 물체의 그림자나 다중 굴절을 추적하지는 않습니다.
 
-`M_Skin`, `M_Swim`, `M_Trim`의 `WaterFocus` 기본값은 1입니다. 0으로 설정하면 굴절과 반사를 유지한 채 집광만 끌 수 있습니다. `.\Tools\Author.ps1 -WaterOnly`로 이 세 재질과 공중 물줄기용 `M_WaterJet`만 다시 저장할 수 있습니다.
+`M_BikiniSkin`과 `M_BikiniSwim`의 `WaterFocus` 기본값은 1입니다. 0으로 설정하면 굴절과 반사를 유지한 채 집광만 끌 수 있습니다. `.\Tools\Author.ps1 -WaterOnly`로 새 인물과 기존 인물의 관련 재질, 공중 물줄기용 `M_WaterJet`을 다시 저장할 수 있습니다.
 
 ## 재료 비교와 녹화
 
@@ -84,11 +86,34 @@ python .\Tools\pour_labels.py
 
 **Detail → 3/4**를 누르고 마우스 휠을 위로 다섯 칸 돌립니다. 골반 앞면을 중심으로 확대됩니다. 이 상태에서 Stand, Step, Squat를 눌러 같은 방향에서 비교합니다. [검증 기록과 렌더](docs/Validation.md)를 참고하세요.
 
-## 수정할 파일
+## 기본 인물 수정
+
+[편집용 Blender 파일](Saved/Bikini/Rig/BikiniRig.blend)에는 절단 전 메시, 심, 17개 본과 4K 베이크 세 장이 들어 있습니다. 피부와 옷의 뒷부분은 같은 변형장을 사용하고, 상체·팔·종아리·발은 별도 메시에서 Leader Pose로 본 변환만 따릅니다. 분리선 80개 정점은 각 위치에서 같은 본에 고정했습니다.
+
+- UV0에는 [베이크 코드](Tools/BikiniBakeProject.py)로 전사한 베이스 컬러, 탄젠트 노멀, 거칠기와 금속성이 들어갑니다. 원본 GLB에 별도 AO가 없어 ORM의 R은 1로 둡니다. Blender의 +Y 노멀은 UE 텍스처에서 녹색 채널을 반전합니다.
+- UV1은 땀의 이동 방향을 정합니다. [AtlasFlow](Art/Shaders/AtlasFlow.hlsl)가 물방울 기울기를 UV0의 탄젠트 좌표로 변환합니다. [피부 셰이더](Art/Shaders/BikiniSkin.hlsl)는 스키닝 전 위치에서 [생성한 피부결](Art/Surfaces/BikiniPrompts.json)을 세 방향으로 투영합니다. `DermisStrength`, `PoreStrength`, `WetDarkening`으로 색 변화, 모공, 젖은 층의 어두움을 조절합니다.
+- 손과 수영복이 닿아 원본에서 가려진 피부는 인접 피부색으로 보간했습니다. 눈과 입의 열린 경계, 리본과 머리카락에서 서로 겹치는 면은 유지했습니다. [검사 결과](docs/Validation.md)를 참고하세요.
+
+기본 실행에는 Content의 UE 에셋만 필요합니다. 동일한 GLB 쌍에서 다시 만들 때는 Python 3.12, NumPy 2.2.2, SciPy 1.15.1, OpenCV 4.11, xatlas 0.0.9, Blender 5.2를 사용합니다. 두 GLB가 다른 위치에 있으면 `--input`의 폴더를 변경합니다.
+
+```powershell
+$blender = 'C:\Program Files\Blender Foundation\Blender 5.2\blender.exe'
+python Tools/BikiniBake.py all --input "$HOME\Downloads"
+& $blender -b --factory-startup --python-exit-code 1 -P Tools/BikiniRig.py
+& $blender -b --factory-startup --python-exit-code 1 -P Tools/BikiniRig.py -- --pack
+& $blender -b --factory-startup --python-exit-code 1 -P Tools/BikiniRigInspect.py -- --preview
+.\Tools\Build.ps1
+.\Tools\Author.ps1 -BikiniOnly
+.\Tools\Verify.ps1 -Offline
+```
+
+UV 작업을 먼저 끝내려면 `all` 대신 `prepare`, `pack`을 차례로 실행하세요. 이후 `project`와 첫 리깅 명령은 병렬 실행할 수 있습니다. 둘 다 끝나면 `--pack`으로 텍스처를 내장합니다. 원본 GLB는 외부에 두고 중간 결과는 `Saved/Bikini` 아래에 저장합니다. 피부결 PNG가 없을 때는 기존 `T_BikiniDermis` 에셋을 재사용합니다. `-Preview`로 모션을 검증하면 `Saved/Preview`에 저장되어 이전 녹화 프레임이 유지됩니다.
+
+## 교체 전 모델과 공통 시스템
 
 - [Figure.blend](Art/Figure/Figure.blend)와 [모델 생성 코드](Tools/Figure.py)에 참고 이미지에 맞춘 하체와 스키닝이 있습니다. 골반 앞면 중앙은 골반 본에 고정하고, 허벅지와 연결되는 바깥쪽으로 갈수록 다리 웨이트가 늘어납니다. [솔리드 네 방향](Art/Studies/Solid_Model.png), [사선 확대](Art/Studies/Solid_Model_Detail.png)와 [단면 및 교차 검사](Art/Figure/Validation.json)를 함께 보세요.
 - [전신 솔리드 렌더](Art/Studies/Body_Clay.png)와 [얼굴 상세](Art/Studies/Head_Clay.png)는 [전신 모델 생성 코드](Tools/Follower.py)로 만든 실제 메시입니다. 신체의 축은 기존 하체와 같고 머리카락, 눈, 입술, 상의와 테두리는 독립된 머터리얼 슬롯을 가집니다.
-- [CoastPose.cpp](Source/AstraHip/CoastPose.cpp)는 발목을 기준으로 무릎과 골반을 배치합니다. [CoastStage.cpp](Source/AstraHip/CoastStage.cpp)는 포즈 전환, 카메라, 조명, 재질 시간과 전신 가이드 표시를 제어합니다. 별도 SK_Guide는 Leader Pose로 본 변환만 따라가며 충돌과 물리 계산에 참여하지 않습니다.
+- [CoastPose.cpp](Source/AstraHip/CoastPose.cpp)는 발목을 기준으로 무릎과 골반을 배치합니다. [CoastStage.cpp](Source/AstraHip/CoastStage.cpp)는 포즈 전환, 카메라, 조명, 재질 시간과 전신 가이드 표시를 제어합니다. 두 모델 모두 별도 가이드는 Leader Pose로 본 변환만 따라가며 연조직 계산에 참여하지 않습니다.
 - [CoastFleshCage.cpp](Source/AstraHip/Volume/CoastFleshCage.cpp)에서 양쪽 후면에 사면체를 만들고 [CoastFleshComponent.cpp](Source/AstraHip/Volume/CoastFleshComponent.cpp)에서 Chaos Flesh와 GPU 디포머를 연결합니다. 피부와 수영복은 같은 변형장을 공유합니다. 원단에 독립적인 천 시뮬레이션은 적용하지 않았습니다.
 - [원본 텍스처](Art/Surfaces)와 [생성 프롬프트](Art/Surfaces/Prompts.json), [재질 코드](Art/Shaders)를 함께 보관합니다. [새 피부 텍스처 생성 기록](Art/Surfaces/ProjectionPrompts.json)에 따라 생성한 T_Dermis는 sRGB 색으로, T_MicroHeight는 선형 높이로 사용합니다. 스키닝 전 좌표로 세 방향에서 투영합니다. 땀은 피부 UV를 따라 움직이는 두 크기의 물방울과 수막을 노멀, 색, 거칠기, 반사와 산란에 반영한 셰이더 효과입니다. M_Skin의 WetDarkening과 PoreStrength로 젖은 층의 흡광과 모공 강도를 조절할 수 있습니다. 바다와 구름은 파노라마입니다.
 - [WBP_PosePanel_GPT63Astra](Content/Coast/UI/WBP_PosePanel_GPT63Astra.uasset)의 디자이너에서 위젯 배치를 수정할 수 있습니다. [런타임 위젯](Source/AstraHip/Astra/PosePanelGPT63Astra.cpp)은 저장된 컨트롤의 이벤트와 상태를 연결합니다.

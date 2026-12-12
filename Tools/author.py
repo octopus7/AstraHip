@@ -14,6 +14,9 @@ base = '/Game/Coast'
 surface_path = base + '/Materials'
 texture_path = base + '/Textures'
 figure_path = base + '/Figure'
+bikini_path = base + '/Bikini'
+bikini_work = root / 'Saved' / 'Bikini'
+bikini_slots = ('Skin','Swim','Hair','Eyes','Mouth')
 report = {}
 # Linear diffuse, perceptual roughness, dielectric specular.
 features = {
@@ -74,7 +77,7 @@ def upload(path, folder, name, options=None):
     return obj
 
 
-def mesh(name, skeleton=None):
+def mesh(name, skeleton=None, atlas=False):
     opts = set_props(u.FbxImportUI(), automated_import_should_detect_type=False,
                      mesh_type_to_import=u.FBXImportType.FBXIT_SKELETAL_MESH,
                      import_as_skeletal=True, import_mesh=True, import_materials=False, import_textures=False,
@@ -84,9 +87,19 @@ def mesh(name, skeleton=None):
     data = opts.get_editor_property('skeletal_mesh_import_data')
     set_props(data, convert_scene=False, convert_scene_unit=False, force_front_x_axis=False,
               import_meshes_in_bone_hierarchy=True, import_morph_targets=(name=='Rabbit'),
-              normal_import_method=u.FBXNormalImportMethod.FBXNIM_IMPORT_NORMALS,
+              normal_import_method=(u.FBXNormalImportMethod.FBXNIM_IMPORT_NORMALS_AND_TANGENTS if atlas
+                                    else u.FBXNormalImportMethod.FBXNIM_IMPORT_NORMALS),
               update_skeleton_reference_pose=skeleton is None, use_t0_as_ref_pose=False)
-    sk = upload(root / 'Art' / 'Figure' / (name+'.fbx'), figure_path, 'SK_'+name, opts)
+    if atlas:
+        asset_name = 'SK_Bikini' if name=='Figure' else 'SK_BikiniGuide'
+        sk = upload(bikini_work/'Rig'/(name+'.fbx'), bikini_path, asset_name, opts)
+        subsystem = u.SkeletalMeshEditorSubsystem
+        build = subsystem.get_lod_build_settings(sk,0)
+        set_props(build, use_full_precision_u_vs=True, recompute_normals=False, recompute_tangents=False,
+                  use_high_precision_tangent_basis=True, threshold_uv=1.e-6)
+        subsystem.set_lod_build_settings(sk,0,build)
+    else:
+        sk = upload(root / 'Art' / 'Figure' / (name+'.fbx'), figure_path, 'SK_'+name, opts)
     shared = sk.get_editor_property('skeleton')
     if not shared or (skeleton and shared != skeleton):
         raise RuntimeError('Unexpected skeleton on ' + name)
@@ -103,6 +116,8 @@ def mesh(name, skeleton=None):
             raise RuntimeError(f'Unexpected material {label} on {name}, imported {imported}')
         assigned.append(set_props(slot.copy(),material_interface=materials[label],material_slot_name=label))
     expected = {'Figure':{'Skin','Swim','Trim'},'Guide':set(body_slots),'Rabbit':set(mascot)}
+    if atlas:
+        expected = {'Figure':{'Skin','Swim'},'Guide':set(bikini_slots)}
     assert set(names)==expected[name], names
     set_props(sk, materials=assigned)
     assert all(slot.get_editor_property('material_interface')==materials[str(slot.get_editor_property('material_slot_name'))]
@@ -117,7 +132,7 @@ def mesh(name, skeleton=None):
     if not skeleton:
         save(shared)
     save(sk)
-    report[name] = dict(mesh=sk.get_path_name(), skeleton=shared.get_path_name(), slots=names)
+    report[sk.get_name() if atlas else name] = dict(mesh=sk.get_path_name(), skeleton=shared.get_path_name(), slots=names)
     return shared
 
 
@@ -351,6 +366,142 @@ def surface(name):
     return active
 
 
+def bikini_surface(slot):
+    """UV0 carries all baked channels, UV1 drives motion independently of chart rotation."""
+    global active
+    label = 'M_Bikini'+slot
+    target = bikini_path+'/'+label
+    if assets.does_asset_exist(target):
+        active = assets.load_asset(target)
+        matlib.delete_all_material_expressions(active)
+    else:
+        active = tools.create_asset(label,bikini_path,u.Material,u.MaterialFactoryNew())
+    set_props(active, used_with_skeletal_mesh=True, used_with_mesh_deformer=slot in ('Skin','Swim'),
+              two_sided=slot in ('Hair','Swim'))
+    uv = node('TextureCoordinate',-2560,-505)
+    color_uv = (uv,'')
+    if slot in ('Skin','Swim'):
+        rest = vertex('PreSkinnedPosition',-800)
+        rest_n = vertex('PreSkinnedNormal',-590)
+        state = None
+        if slot=='Skin':
+            set_props(active,shading_model=u.MaterialShadingModel.MSM_PREINTEGRATED_SKIN)
+            tracks = node('TextureCoordinate',-2800,-310,coordinate_index=1)
+            film = shader('Moving water and damp tracks',4,code('Moisture'),-2440,-100,extra={'Bead':4},
+                          UV=tracks,Amount=value('Wetness',.52,-2800,-160),Seconds=value('Flow',0.,-2800,15))
+            state = shader('Rotate flow into the atlas tangent frame',4,code('AtlasFlow'),-2050,-170,extra={'Bead':4},
+                           Rest=rest,UV=uv,Tracks=tracks,Film=film,Cap=(film,'Bead'))
+        optics = water(rest,rest_n,uv,state)
+        # Bound the refracted lookup to the bake dilation at an island edge.
+        color_uv = (shader('Lens displacement in padded atlas',2,
+                    'return UV+clamp(Under-UV,-.00085,.00085);',-1780,-1060,
+                    UV=uv,Under=(optics[1],'FabricUV')),'')
+
+    def sample(channel, sampler, coords, height):
+        obj = node('TextureSample',-1520,height,texture=textures['Bikini'+channel],
+                   sampler_type=getattr(u.MaterialSamplerType,'SAMPLERTYPE_'+sampler))
+        link(coords[0],obj,'',coords[1])
+        return obj
+
+    diffuse = sample('BaseColor','COLOR',color_uv,-1150)
+    normal = sample('Normal','NORMAL',(uv,''),-382)
+    orm = sample('ORM','MASKS',(uv,''),-775)
+    pin(shader('Ambient occlusion',1,'return ORM.r;',-349,-1170,ORM=orm),'AMBIENT_OCCLUSION')
+    pin(shader('Metallic',1,'return ORM.b;',-349,-958,ORM=orm),'METALLIC')
+    if slot=='Skin':
+        micro = node('TextureObject',-1800,405,texture=textures['MicroHeight'],
+                     sampler_type=u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+        pores = shader('Projected pores',4,code('SkinProjection'),-1270,352,
+                       Rest=rest,RestN=rest_n,UV=uv,HeightMap=micro,
+                       PoreScale=value('PoreStrength',1.,-1780,693),Bed=optics[1])
+        dry = shader('Combine transferred shape and fine relief',3,
+                     'return normalize(float3(.75*Shape.xy/max(.35,Shape.z)+Pores.xy/max(.35,Pores.z),1.));',
+                     -956,322,Shape=normal,Pores=pores)
+        color = shader('Skin projection over the color bake',3,code('BikiniSkin'),-960,-1125,
+                       Base=diffuse,Rest=rest,RestN=rest_n,Bed=optics[1],Film=state,
+                       Dermis=tex('BikiniDermis',-1510,-1500),Blend=value('DermisStrength',1.,-1180,-1445),
+                       WetDarkening=value('WetDarkening',1.,-1180,-1275))
+        n = shader('Surface normal under water',3,code('Relief'),-690,420,Film=state,DryNormal=dry)
+        r = shader('Skin under the film',1,
+                   'float dry=clamp(Pores.w+.52*(ORM.g-.739),.34,.74); return lerp(lerp(dry,.215,Film.z),.29,Film.w);',
+                   -785,35,Film=state,Pores=pores,ORM=orm)
+        s = shader('Dielectric specular',1,'return lerp(lerp(.34,.30,Film.z),.07,Film.w);',-780,-214,Film=state)
+        layer = coat(rest,uv,optics,color,n,r,s)
+        pin(shader('Warm scattering',3,
+                   'return float3(.286,.099,.054)*(1.-.14*Film.z)*(1.-(abs(Coat.z-3.)<.5?.06:.84)*Coat.x);',
+                   -755,720,Film=state,Coat=layer),'SUBSURFACE_COLOR')
+        pin(scalar(.86,860),'OPACITY')
+    elif slot=='Swim':
+        weave = tex('Weave',-1275,421)
+        cloth = shader('Knit scale',2,'return UV*3.6;',-1300,175,UV=uv)
+        knit = shader('Micro knit',3,code('Knit'),-1060,317,UV=cloth,Weave=weave)
+        n = shader('Fabric folds and knit',3,
+                   'return normalize(float3(Shape.xy/max(.4,Shape.z)+.55*Knit.xy,1.));',
+                   -800,326,Shape=normal,Knit=knit)
+        r = shader('Tricot roughness',1,'return clamp(ORM.g-.245,.32,.73);',-802,34,ORM=orm)
+        coat(rest,uv,optics,diffuse,n,r,node('Constant',-797,-260,r=.34))
+    else:
+        pin(diffuse,'BASE_COLOR')
+        pin(normal,'NORMAL')
+        target_roughness = {'Hair':.43,'Eyes':.21,'Mouth':.39}[slot]
+        pin(shader('Finish',1,'return clamp('+str(target_roughness)+'+.45*(ORM.g-.74),.14,.76);',
+                   -598,-61,ORM=orm),'ROUGHNESS')
+        pin(scalar(.4 if slot=='Eyes' else .32,140),'SPECULAR')
+    matlib.recompile_material(active)
+    save(active)
+    return active
+
+
+def bikini_materials(import_maps=False):
+    """A clean checkout can regenerate all shaders from the saved UE textures."""
+    settings = u.TextureCompressionSettings
+    for key in ('MicroHeight','Weave','Horizon'):
+        textures[key] = assets.load_asset(texture_path+'/T_'+key)
+    for key in ('BaseColor','Normal','ORM','Dermis'):
+        name = 'T_Bikini'+key
+        path = bikini_work/('Source/T_BikiniDermis.png' if key=='Dermis' else 'Bake/'+key+'.png')
+        if import_maps and (key!='Dermis' or path.is_file()):
+            obj = upload(path,bikini_path,name)
+            compression = {'Normal':settings.TC_NORMALMAP,'ORM':settings.TC_MASKS}.get(key,settings.TC_BC7)
+            set_props(obj, compression_settings=compression, flip_green_channel=key=='Normal',
+                      srgb=key in ('BaseColor','Dermis'), never_stream=True,
+                      power_of_two_mode=u.TexturePowerOfTwoSetting.STRETCH_TO_POWER_OF_TWO)
+            save(obj)
+        else:
+            obj = assets.load_asset(bikini_path+'/'+name)
+        if not obj:
+            raise RuntimeError('Missing '+name)
+        textures['Bikini'+key] = obj
+    return {name:bikini_surface(name) for name in bikini_slots}
+
+
+def bake_bikini():
+    global materials
+    required = ['Rig/Figure.fbx','Rig/Guide.fbx','Bake/BaseColor.png','Bake/Normal.png','Bake/ORM.png']
+    if not assets.does_asset_exist(bikini_path+'/T_BikiniDermis'):
+        required.append('Source/T_BikiniDermis.png')
+    missing = [filename for filename in required if not (bikini_work/filename).is_file()]
+    if missing:
+        raise RuntimeError('Missing local inputs in Saved/Bikini: '+', '.join(missing))
+    rig = assets.load_asset(figure_path+'/SK_Figure').get_editor_property('skeleton')
+    materials = bikini_materials(True)
+    mesh('Figure',rig,atlas=True)
+    mesh('Guide',rig,atlas=True)
+    validate_rig(False)
+    level = base+'/Beach'
+    world = u.EditorLoadingAndSavingUtils.load_map(level)
+    stages = [a for a in u.get_editor_subsystem(u.EditorActorSubsystem).get_all_level_actors()
+              if isinstance(a,u.CoastStage)]
+    if len(stages)!=1 or not stages[0].assemble():
+        raise RuntimeError('Cannot assemble Beach')
+    for part, expected in [('figure','SK_Bikini'),('guide','SK_BikiniGuide')]:
+        if stages[0].get_editor_property(part).get_skeletal_mesh_asset().get_name()!=expected:
+            raise RuntimeError('Unexpected '+part+' on Beach')
+    if not u.EditorLoadingAndSavingUtils.save_map(world,level):
+        raise RuntimeError('Cannot save Beach')
+    u.log('COAST_CONTENT_SAVED bikini')
+
+
 def bake():
     global textures, materials
     meshes_only = 'CoastMeshesOnly' in u.SystemLibrary.get_command_line()
@@ -367,6 +518,10 @@ def bake():
     follower_only = 'CoastFollowerOnly' in u.SystemLibrary.get_command_line()
     rabbit_only = 'CoastRabbitOnly' in u.SystemLibrary.get_command_line()
     textures = {}
+    if 'CoastBikiniOnly' in u.SystemLibrary.get_command_line():
+        bake_bikini()
+        return
+    has_atlas = assets.does_asset_exist(bikini_path+'/SK_Bikini')
     if 'CoastHorizonOnly' in u.SystemLibrary.get_command_line():
         textures['Horizon'] = assets.load_asset(texture_path+'/T_Horizon')
         if not textures['Horizon']:
@@ -378,6 +533,8 @@ def bake():
     if water_only or 'CoastSprayOnly' in u.SystemLibrary.get_command_line():
         textures = {key:assets.load_asset(texture_path+'/T_'+key) for key in ('Dermis','MicroHeight','Weave','Horizon')}
         materials = {key:surface(key) for key in ('Skin','Swim','Trim','WaterJet')}
+        if has_atlas:
+            bikini_materials()
         if water_only:
             u.log('COAST_CONTENT_SAVED water')
             return
@@ -420,6 +577,8 @@ def bake():
             raise RuntimeError('Could not update the follower on Beach')
         return
     materials = {key:surface(key) for key in (*body_slots,*mascot,'Shore','Horizon','Spray','WaterJet')}
+    if has_atlas:
+        bikini_materials()
     report['materials'] = [m.get_path_name() for m in materials.values()]
     if 'CoastMaterialsOnly' in u.SystemLibrary.get_command_line():
         u.log('COAST_CONTENT_SAVED materials')

@@ -7,6 +7,7 @@ $encoder = (Get-Command ffmpeg -CommandType Application -ErrorAction Stop | Sele
 $probe = (Get-Command ffprobe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $sequence = @{ CondensedMilk='Milk'; Pressure='Press'; Ears='Ear'; YellowFruitJuice='Juice'; FourPours='Pour' }[$Study]
 $frames = Join-Path $projectRoot "Saved\${sequence}Frames"
+if ($Preview) { $frames = Join-Path $projectRoot "Saved\Preview\${sequence}Frames" }
 $count = if ($Study -eq 'Ears') { 150 } elseif ($Study -eq 'FourPours') { 360 } else { 270 }
 $prefix = if ($sequence -in 'Milk','Juice','Pour') { $sequence } else { 'Frame' }
 $reportName = if ($Study -eq 'CondensedMilk') { 'Capture' } elseif ($Preview) { "Preview$Study" } else { "Capture$Study" }

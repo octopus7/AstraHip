@@ -152,7 +152,9 @@ void UCoastSpray::Initialize(ACoastStage* InStage, UMaterialInstanceDynamic* Sha
     Coated.Add(SharedSkin);
     for (FName Slot : {FName(TEXT("Swim")),FName(TEXT("Trim"))})
     {
-        auto* Dye = Stage->Figure->CreateDynamicMaterialInstance(Stage->Figure->GetMaterialIndex(Slot));
+        const int32 Index = Stage->Figure->GetMaterialIndex(Slot);
+        if (Index == INDEX_NONE) continue;
+        auto* Dye = Stage->Figure->CreateDynamicMaterialInstance(Index);
         if (Dye)
         {
             Stage->Guide->SetMaterialByName(Slot,Dye);

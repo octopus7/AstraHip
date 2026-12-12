@@ -14,6 +14,7 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/PackageName.h"
 
 namespace
 {
@@ -115,8 +116,11 @@ ACoastStage::ACoastStage()
 
 bool ACoastStage::Assemble()
 {
-    USkeletalMesh* Main = CoastAsset<USkeletalMesh>(TEXT("Figure/SK_Figure"));
-    USkeletalMesh* Follower = CoastAsset<USkeletalMesh>(TEXT("Figure/SK_Guide"));
+    // Use matched cuts. A leader and follower from different bodies leave open rings.
+    const bool bAtlas = FPackageName::DoesPackageExist(TEXT("/Game/Coast/Bikini/SK_Bikini"))
+        && FPackageName::DoesPackageExist(TEXT("/Game/Coast/Bikini/SK_BikiniGuide"));
+    USkeletalMesh* Main = CoastAsset<USkeletalMesh>(bAtlas ? TEXT("Bikini/SK_Bikini") : TEXT("Figure/SK_Figure"));
+    USkeletalMesh* Follower = CoastAsset<USkeletalMesh>(bAtlas ? TEXT("Bikini/SK_BikiniGuide") : TEXT("Figure/SK_Guide"));
     USkeletalMesh* Mask = CoastAsset<USkeletalMesh>(TEXT("Figure/SK_Rabbit"));
     if (!Main || !Follower || !Mask || !Main->GetSkeleton() || Main->GetSkeleton()!=Follower->GetSkeleton()
         || Mask->GetSkeleton()!=Main->GetSkeleton())
@@ -125,15 +129,12 @@ bool ACoastStage::Assemble()
     Figure->SetAnimInstanceClass(UCoastPose::StaticClass());
     Guide->SetSkeletalMesh(Follower);
     Rabbit->SetSkeletalMesh(Mask);
-    Guide->EmptyOverrideMaterials();
+    // Both pairs have their own authored materials on the asset. Clear stale level overrides.
     for (USkeletalMeshComponent* Part : {Figure.Get(), Guide.Get()})
     {
-        for (const FName Slot : Part->GetMaterialSlotNames())
-        {
-            UMaterialInterface* Mat = CoastAsset<UMaterialInterface>(TEXT("Materials/M_")+Slot.ToString());
-            if (!Mat) return false;
-            Part->SetMaterialByName(Slot,Mat);
-        }
+        Part->EmptyOverrideMaterials();
+        for (const FName Slot : {FName(TEXT("Skin")), FName(TEXT("Swim"))})
+            if (Part->GetMaterialIndex(Slot)==INDEX_NONE || !Part->GetMaterial(Part->GetMaterialIndex(Slot))) return false;
     }
     Dune->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Plane.Plane")));
     Horizon->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Sphere.Sphere")));

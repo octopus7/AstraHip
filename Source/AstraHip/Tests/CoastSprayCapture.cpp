@@ -73,7 +73,7 @@ namespace
 
     public:
         FSprayMovie(FAutomationTestBase& In,bool Sequence):Test(In),bSequence(Sequence),
-            Folder(FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/(Sequence?TEXT("PourFrames"):TEXT("JuiceFrames"))))
+            Folder(FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/(bPreview?TEXT("Preview"):TEXT(""))/(Sequence?TEXT("PourFrames"):TEXT("JuiceFrames"))))
         {}
         virtual bool Update() override
         {

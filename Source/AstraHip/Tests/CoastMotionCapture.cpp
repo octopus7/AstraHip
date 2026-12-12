@@ -28,7 +28,7 @@ namespace
         double Started=FPlatformTime::Seconds();
     public:
         FCoastMovie(FAutomationTestBase& In,bool bHead):Test(In),bEars(bHead),Count(bHead?150:270),
-            Folder(FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/(bHead?TEXT("EarFrames"):TEXT("PressFrames"))))
+            Folder(FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/(bPreview?TEXT("Preview"):TEXT(""))/(bHead?TEXT("EarFrames"):TEXT("PressFrames"))))
         {}
 
         virtual bool Update() override
