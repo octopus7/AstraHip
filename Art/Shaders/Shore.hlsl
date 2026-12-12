@@ -1,0 +1,13 @@
+float2 uv=P.xy/76.;
+float3 fine=Texture2DSample(Grains,GrainsSampler,uv).rgb;
+float3 broad=Texture2DSample(Grains,GrainsSampler,mul(float2x2(.32,.18,-.18,.32),uv)).rgb;
+float radius=length(P.xy);
+float edge=radius-830.-20.*sin(P.x*.014)-16.*cos(P.y*.016)-5.*sin(P.x*.07+P.y*.045);
+float speckle=(fine.r-.5)*18.+(broad.r-.5)*27.;
+float wash=smoothstep(-202.,-53.,edge+speckle+3.*sin(P.y*.16));
+float foam=smoothstep(-22.,-1.,edge+speckle);
+float ripple=.5+.5*sin(P.x*.074+P.y*.13+sin(P.x*.027)*2.9+broad.r*6.);
+float3 beach=(fine*.68+broad*.32)*float3(.84,.745,.628);
+beach*=lerp(1.,.49,wash)*(.955+.065*ripple);
+float3 shallows=lerp(beach,float3(.19,.49,.53),smoothstep(-73.,-4.,edge+speckle)*.76);
+return lerp(shallows,float3(.84,.90,.90),foam);

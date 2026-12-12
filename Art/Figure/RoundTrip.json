@@ -1,0 +1,62 @@
+{
+  "Figure": {
+    "file": "Figure.fbx",
+    "version": 7400,
+    "cm_per_unit": 1.0,
+    "triangles": 180254,
+    "materials": [
+      "Skin",
+      "Swim",
+      "Trim"
+    ],
+    "bones": 17,
+    "bone_head_max_error_cm": 6.122113741189588e-05,
+    "rest_transform_max_difference": 0.0,
+    "uv_zero_area_triangles": 0,
+    "bounds_cm": [
+      [
+        -12.912394523620605,
+        -17.493858337402344,
+        38.00582504272461
+      ],
+      [
+        10.322244644165039,
+        17.493858337402344,
+        113.99322509765625
+      ]
+    ],
+    "hip_uv_seam_error": 0.0
+  },
+  "Guide": {
+    "file": "Guide.fbx",
+    "version": 7400,
+    "cm_per_unit": 1.0,
+    "triangles": 357720,
+    "materials": [
+      "Skin",
+      "Swim",
+      "Trim",
+      "Hair",
+      "Lips",
+      "White",
+      "Iris",
+      "Dark"
+    ],
+    "bones": 17,
+    "bone_head_max_error_cm": 6.122113741189588e-05,
+    "rest_transform_max_difference": 0.0,
+    "uv_zero_area_triangles": 0,
+    "bounds_cm": [
+      [
+        -13.481797218322754,
+        -27.042760848999023,
+        0.06862915307283401
+      ],
+      [
+        13.055521011352539,
+        27.04172134399414,
+        169.8948974609375
+      ]
+    ]
+  }
+}
