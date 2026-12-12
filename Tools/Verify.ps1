@@ -20,7 +20,49 @@ if ($report.LastWriteTime -lt $testStart) { throw 'Report is stale.' }
 $summary = Get-Content -LiteralPath $report.FullName -Raw | ConvertFrom-Json
 $summary.tests | Select-Object fullTestPath,state,warnings,errors | Format-Table
 if ($summary.failed -or $summary.notRun -or ($summary.succeeded + $summary.succeededWithWarnings -lt 2)) { throw "UE tests failed. See $testLog" }
-foreach ($frameName in 'Side','Front','Stride','Squat','Dry','Wet','Oblique','Fit','FitStep','FitSquat','Rear','BodyFront','BodyRear','BodyAngle') {
+foreach ($frameName in 'Side','Front','Stride','Squat','Dry','Wet','Oblique','Fit','FitStep','FitSquat','Rear','BodyFront','BodyRear','BodyAngle','Water','Drops','DropsUnfocused','DropsReverse','WaterFlight') {
     $frame = Get-Item -LiteralPath "$shots\$frameName.png"
     if ($frame.LastWriteTime -lt $testStart -or $frame.Length -lt 20000) { throw "Invalid render for $frameName" }
+}
+# A missing caustic produces identical shots. A global exposure boost also fails.
+Add-Type -AssemblyName System.Drawing
+$withFocus = [System.Drawing.Bitmap]::new("$shots\Drops.png")
+$withoutFocus = [System.Drawing.Bitmap]::new("$shots\DropsUnfocused.png")
+try {
+    $brighter = $samples = 0
+    for ($y=4; $y -lt $withFocus.Height; $y+=4) {
+        for ($x=4; $x -lt $withFocus.Width; $x+=4) {
+            if ($withFocus.GetPixel($x,$y).G - $withoutFocus.GetPixel($x,$y).G -gt 15) { ++$brighter }
+            ++$samples
+        }
+    }
+    Write-Output "Water focus brightened $brighter of $samples samples"
+    if ($brighter -lt .001*$samples -or $brighter -gt .15*$samples) {
+        throw 'Expected localized brightening on stationary droplets.'
+    }
+} finally {
+    $withFocus.Dispose()
+    $withoutFocus.Dispose()
+}
+if ($Offline) {
+    # The fixed-step burst crosses a dark strip of fabric before it lands.
+    # Check the jet itself, independently of the surface marks and hit count.
+    $flight = [System.Drawing.Bitmap]::new("$shots\WaterFlight.png")
+    $settled = [System.Drawing.Bitmap]::new("$shots\Water.png")
+    try {
+        $litRows = 0
+        for ($y=110; $y -le 145; ++$y) {
+            for ($x=320; $x -le 440; ++$x) {
+                if ($flight.GetPixel($x,$y).G - $settled.GetPixel($x,$y).G -gt 20) {
+                    ++$litRows
+                    break
+                }
+            }
+        }
+        Write-Output "Water jet visible in $litRows of 36 scanlines"
+        if ($litRows -lt 18) { throw 'The airborne water jet is missing or too faint on the fabric.' }
+    } finally {
+        $flight.Dispose()
+        $settled.Dispose()
+    }
 }

@@ -6,6 +6,7 @@
 
 class UCameraComponent;
 class UCoastFleshComponent;
+class UCoastSpray;
 class UDeformableSolverComponent;
 class UDirectionalLightComponent;
 class USkyLightComponent;
@@ -40,6 +41,7 @@ public:
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly) TObjectPtr<UCameraComponent> Lens;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UDeformableSolverComponent> Solver;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UCoastFleshComponent> Tissue;
+    UPROPERTY(Transient) TObjectPtr<UCoastSpray> Spray;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Dune;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Horizon;
     UPROPERTY(VisibleAnywhere) TObjectPtr<UDirectionalLightComponent> Sun;

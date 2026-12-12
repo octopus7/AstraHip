@@ -1,6 +1,7 @@
 // UV0 follows the rest surface. The leg seams differ by 2 U, the waist by 4.
 // After FBX import V = 1 - height_cm / 32, so increasing V runs downward.
-// Output: tangent slopes XY, damp skin Z, raised water W.
+// Output: thin film slopes XY, damp skin Z, raised water W.
+// Bead carries signed cap coordinates, radius in cm and inverse elongation.
 struct FWater
 {
     float wrap(float x, float period)
@@ -39,16 +40,16 @@ struct FWater
     }
 
     // Filter the contact line and fade subpixel normals before they can sparkle.
-    float3 cap(float2 q, float pixelRadius)
+    float cap(float2 q, float pixelRadius)
     {
         float edge = min(.74, .16 + .72 * pixelRadius);
         float d2 = dot(q,q);
         float mask = 1. - smoothstep(1. - edge, 1. + edge, d2);
         mask *= 1. - smoothstep(.95, 2.45, pixelRadius);
-        return float3(q * rsqrt(max(.5, 1.24 - d2)), 1.) * mask;
+        return mask;
     }
 
-    float3 pinned(float2 uv, float2 count, float size, float wet, float pixel)
+    float pinned(float2 uv, float2 count, float size, float wet, float pixel, out float4 lens)
     {
         float2 grid = uv * count;
         float4 seed = random4(int2(wrap(floor(grid.x), 2. * count.x), floor(grid.y)));
@@ -61,12 +62,13 @@ struct FWater
         float2 margin = 1.33 * extent / spacing;
         float2 center = lerp(margin, 1. - margin, seed.xy);
         float2 q = (frac(grid) - center) * spacing / extent;
-        float3 bead = cap(q, pixel / radius) * present;
-        bead.xy *= float2(1., 1. / elongation) * (.74 + .26 * seed.z);
-        return bead;
+        q.x += (.14 * seed.y - .07) * q.y * q.y;
+        lens = float4(q, radius, 1. / elongation);
+        return cap(q, pixel / radius) * present;
     }
 };
 FWater water;
+Bead = 0.;
 float amount = saturate(Amount);
 if (amount <= 0.) return float4(0.,0.,0.,0.);
 
@@ -88,9 +90,11 @@ float2 meniscus = -gradient * area * (.011 + .23 * (1. - area));
 float2 footprint = fwidth(UV * float2(24.,32.));
 float pixel = max(footprint.x, footprint.y);
 float localWet = .34 * amount + .66 * film;
-float3 fine = water.pinned(UV + float2(.137,.71), float2(48.,64.), .079, localWet, pixel);
-float3 drops = water.pinned(UV, float2(21.,26.), .196, localWet, pixel);
-float3 raised = drops + (1. - drops.z) * fine;
+float4 smallCap, largeCap;
+float fine = water.pinned(UV + float2(.137,.71), float2(48.,64.), .079, localWet, pixel, smallCap);
+float drops = water.pinned(UV, float2(21.,26.), .196, localWet, pixel, largeCap);
+float raised = drops + (1. - drops) * fine;
+Bead = drops > fine * (1. - drops) ? largeCap : smallCap;
 
 // Independently phased drops slow down and release along fixed winding paths.
 // Only Seconds moves them. Changing the wetness leaves their positions intact.
@@ -113,20 +117,20 @@ float radius = .118 + .12 * seed.z;
 float stretch = dy < 0. ? 1.85 : 1.08;
 float2 q = float2(dx, dy / stretch) / radius;
 q.x *= 1. + .5 * saturate(-q.y);
-float3 head = water.cap(q, pixel / radius);
-head.y /= stretch;
+float head = water.cap(q, pixel / radius);
 
 // The narrow raised stream tapers sooner than the damp track it leaves behind.
 float age = saturate(-dy / (pitch * (.29 + .34 * seed.z)));
 float behind = smoothstep(0., .18, -dy);
 float width = radius * (.55 - .26 * age) * (.86 + .14 * sin(y * 5. + phase.x));
-float3 stream = water.cap(float2(dx / width,0.), pixel / width);
+float stream = water.cap(float2(dx / width,0.), pixel / width);
 stream *= .84 * behind * (1. - smoothstep(.31, .88, age));
-stream.x *= .62;
-float3 run = active * (head + (1. - head.z) * stream);
-run.y -= run.x * bendSlope;
-raised = run + (1. - run.z) * raised;
+float run = active * (head + (1. - head) * stream);
+float4 ribbon = float4(dx / width, -dx * bendSlope / width, width, 1.);
+if (run > (1. - run) * raised)
+    Bead = lerp(ribbon, float4(q, radius, 1. / stretch), head);
+raised = run + (1. - run) * raised;
 float track = behind * (1. - smoothstep(.32,1.,age))
             * (1. - smoothstep(.46,1.,abs(dx) / (.07 + .88 * radius)));
-film = max(film, max(.92 * active * track, .8 * raised.z));
-return float4(raised.xy + (1. - raised.z) * meniscus, film, raised.z);
+film = max(film, max(.92 * active * track, .8 * raised));
+return float4((1. - raised) * meniscus, film, raised);

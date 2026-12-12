@@ -1,5 +1,6 @@
 #include "CoastMode.h"
 #include "CoastStage.h"
+#include "Surface/CoastSpray.h"
 #include "EngineUtils.h"
 #include "InputKeyEventArgs.h"
 #include "InputCoreTypes.h"
@@ -33,6 +34,15 @@ void ACoastController::BeginPlay()
 
 bool ACoastController::InputKey(const FInputKeyEventArgs& Params)
 {
+    if (Stage.IsValid() && Params.Key == EKeys::RightMouseButton)
+    {
+        // Keep PlayerInput's key state current for IsInputKeyDown in PlayerTick.
+        Super::InputKey(Params);
+        bSpraying = Params.Event != IE_Released && Params.Event != IE_Axis;
+        if (!bSpraying && Stage->Spray)
+            Stage->Spray->SetAim(false,FVector::ZeroVector,FVector::ZeroVector);
+        return true;
+    }
     if (Stage.IsValid() && Params.Key == EKeys::LeftMouseButton)
     {
         if (Params.Event == IE_Pressed || Params.Event == IE_DoubleClick)
@@ -41,6 +51,12 @@ bool ACoastController::InputKey(const FInputKeyEventArgs& Params)
     }
     if (Stage.IsValid() && Params.Event == IE_Pressed)
     {
+        const FKey Keys[] = {EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,EKeys::Five,EKeys::F,EKeys::C};
+        const FName Names[] = {TEXT("Sand"),TEXT("Mud"),TEXT("Foam"),TEXT("Water"),TEXT("Milk"),TEXT("Spray"),TEXT("Rinse")};
+        for (int32 I=0;I<UE_ARRAY_COUNT(Keys);++I)
+        {
+            if (Params.Key==Keys[I]) { Stage->Action(Names[I]); return true; }
+        }
         if (Params.Key == EKeys::MouseScrollUp || Params.Key == EKeys::MouseScrollDown)
         {
             Stage->Zoom(Params.Key == EKeys::MouseScrollUp ? 1.f : -1.f);
@@ -55,6 +71,12 @@ bool ACoastController::InputKey(const FInputKeyEventArgs& Params)
 void ACoastController::PlayerTick(float DeltaSeconds)
 {
     Super::PlayerTick(DeltaSeconds);
+    if (bSpraying && Stage.IsValid() && Stage->Spray)
+    {
+        FVector Origin=FVector::ZeroVector, Ray=FVector::ZeroVector;
+        bSpraying=IsInputKeyDown(EKeys::RightMouseButton) && DeprojectMousePositionToWorld(Origin,Ray);
+        Stage->Spray->SetAim(bSpraying,Origin,Ray);
+    }
     if (!bDragging || !Stage.IsValid()) return;
     FVector2D Now;
     if (!IsInputKeyDown(EKeys::LeftMouseButton) || !GetMousePosition(Now.X, Now.Y))

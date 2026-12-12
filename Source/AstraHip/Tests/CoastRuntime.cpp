@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "CoastStage.h"
+#include "Surface/CoastSpray.h"
 #include "Astra/PosePanelGPT63Astra.h"
 #include "Volume/CoastFleshComponent.h"
 #include "Engine/GameViewportClient.h"
@@ -8,9 +9,11 @@
 #include "EngineUtils.h"
 #include "Blueprint/WidgetTree.h"
 #include "Camera/CameraComponent.h"
+#include "Components/DirectionalLightComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/Slider.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "MaterialShared.h"
 #include "ShaderCompiler.h"
 #include "UnrealClient.h"
@@ -28,6 +31,8 @@ namespace CoastCheck
         float Start = 0, Peak = 0, Low = 1000, AtRest = 0, Moisture = 0, Frozen = 0;
         double Began = FPlatformTime::Seconds();
         FVector Ankle, Hip, Knee, PausedCamera;
+        FRotator OriginalSun;
+        float OriginalFOV = 0;
         TMap<FName,UPoseActionButtonGPT63Astra*> Actions;
         USlider* Slider = nullptr;
 
@@ -38,10 +43,10 @@ namespace CoastCheck
             else Test.AddError(TEXT("Missing saved button ") + Id.ToString());
         }
 
-        void Shot(const TCHAR* File)
+        void Shot(const TCHAR* File, bool bShowUI=true)
         {
             FScreenshotRequest::RequestScreenshot(FPaths::ConvertRelativePathToFull(
-                FPaths::ProjectSavedDir()/TEXT("Frames")/(FString(File)+TEXT(".png"))),true,false);
+                FPaths::ProjectSavedDir()/TEXT("Frames")/(FString(File)+TEXT(".png"))),bShowUI,false);
         }
 
         bool Assets(ACoastStage* Scene)
@@ -81,7 +86,7 @@ namespace CoastCheck
                 B->GetMaterial(B->GetMaterialIndex(TEXT("Skin")))==A->GetMaterial(A->GetMaterialIndex(TEXT("Skin"))));
             for (const TCHAR* Label : {TEXT("Skin"),TEXT("Swim"),TEXT("Trim"),TEXT("Hair"),TEXT("Lips"),TEXT("White"),TEXT("Iris"),TEXT("Dark")})
                 Test.TestTrue(FString(TEXT("Follower material "))+Label,B->GetMaterialIndex(Label)!=INDEX_NONE);
-            for (const TCHAR* Label : {TEXT("Skin"),TEXT("Swim"),TEXT("Trim"),TEXT("Hair"),TEXT("Lips"),TEXT("White"),TEXT("Iris"),TEXT("Dark"),TEXT("Horizon"),TEXT("Shore")})
+            for (const TCHAR* Label : {TEXT("Skin"),TEXT("Swim"),TEXT("Trim"),TEXT("Hair"),TEXT("Lips"),TEXT("White"),TEXT("Iris"),TEXT("Dark"),TEXT("Horizon"),TEXT("Shore"),TEXT("Spray"),TEXT("WaterJet")})
             {
                 FString Path = FString::Printf(TEXT("/Game/Coast/Materials/M_%s.M_%s"),Label,Label);
                 UMaterial* Asset = LoadObject<UMaterial>(nullptr,*Path);
@@ -246,6 +251,59 @@ namespace CoastCheck
             case 28:
                 if (TickCount<20) return false;
                 Shot(TEXT("BodyAngle")); break;
+            case 29:
+                Press(TEXT("Reset")); Press(TEXT("Detail")); Press(TEXT("Angle")); Press(TEXT("Evolve"));
+                Slider->OnValueChanged.Broadcast(.26f);
+                break;
+            case 30:
+                S->Action(TEXT("Rinse")); S->Action(TEXT("Water"));
+                Test.TestTrue(TEXT("Spray tool selection and rinse"),S->IsSelected(TEXT("Water")) && S->Spray && S->Spray->Deposits()==0);
+                S->Action(TEXT("Spray"));
+                break;
+            case 31:
+                if (Age<.61f || TickCount<11) return false;
+                Test.TestTrue(TEXT("Airborne and deposited material"),S->Spray->InFlight()>0 && S->Spray->Deposits()>0);
+                Shot(TEXT("WaterFlight"));
+                break;
+            case 32:
+                if (Age<1.42f || TickCount<24) return false;
+                Test.TestTrue(TEXT("Finish burst on the model"),S->Spray->InFlight()==0 && S->Spray->Deposits()>=6);
+                Shot(TEXT("Water")); break;
+            case 33:
+            {
+                // Freeze a patch of skin so only the caustic contribution changes.
+                Press(TEXT("Reset")); Press(TEXT("Detail")); Press(TEXT("Angle")); Press(TEXT("Evolve"));
+                Slider->OnValueChanged.Broadcast(.85f);
+                Press(TEXT("Pause"));
+                OriginalFOV=S->Lens->FieldOfView;
+                OriginalSun=S->Sun->GetRelativeRotation();
+                S->Lens->SetRelativeLocation(FVector(56.,39.,101.7));
+                S->Lens->SetFieldOfView(16.f);
+                auto* Mat=Cast<UMaterialInstanceDynamic>(S->Figure->GetMaterial(S->Figure->GetMaterialIndex(TEXT("Skin"))));
+                if (!Test.TestNotNull(TEXT("Dynamic skin for optical comparison"),Mat)) return true;
+                Mat->SetScalarParameterValue(TEXT("WaterFocus"),0.f);
+                break;
+            }
+            case 34:
+                if (TickCount<24) return false;
+                Shot(TEXT("DropsUnfocused"),false); break;
+            case 35:
+                CastChecked<UMaterialInstanceDynamic>(S->Figure->GetMaterial(S->Figure->GetMaterialIndex(TEXT("Skin"))))
+                    ->SetScalarParameterValue(TEXT("WaterFocus"),1.f);
+                break;
+            case 36:
+                if (TickCount<24) return false;
+                Shot(TEXT("Drops"),false); break;
+            case 37:
+                S->Sun->SetRelativeRotation(FRotator(OriginalSun.Pitch,-OriginalSun.Yaw,OriginalSun.Roll));
+                break;
+            case 38:
+                if (TickCount<24) return false;
+                Shot(TEXT("DropsReverse"),false); break;
+            case 39:
+                S->Sun->SetRelativeRotation(OriginalSun);
+                S->Lens->SetFieldOfView(OriginalFOV);
+                Press(TEXT("Pause")); Press(TEXT("Home")); break;
             default: return true;
             }
             Start=Now;

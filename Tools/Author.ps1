@@ -1,4 +1,6 @@
-param([switch]$RebuildPosePanel, [switch]$MaterialsOnly, [switch]$MeshesOnly, [switch]$FollowerOnly)
+param([switch]$RebuildPosePanel, [switch]$MaterialsOnly, [switch]$MeshesOnly, [switch]$FollowerOnly, [switch]$SprayOnly, [switch]$WaterOnly)
+if ($WaterOnly -and ($SprayOnly -or $MaterialsOnly -or $MeshesOnly -or $FollowerOnly -or $RebuildPosePanel)) { throw 'Use -WaterOnly by itself.' }
+if ($SprayOnly -and ($MaterialsOnly -or $MeshesOnly -or $FollowerOnly -or $RebuildPosePanel)) { throw 'Use -SprayOnly by itself to preserve the existing panel.' }
 if ($FollowerOnly -and ($MaterialsOnly -or $MeshesOnly -or $RebuildPosePanel)) { throw 'Use -FollowerOnly by itself.' }
 if ($MeshesOnly -and ($MaterialsOnly -or $RebuildPosePanel)) { throw '-MeshesOnly cannot rebuild materials or the panel.' }
 . "$PSScriptRoot\Environment.ps1"
@@ -10,6 +12,8 @@ if ($RebuildPosePanel) { $authorArgs += '-RebuildPosePanel' }
 if ($MaterialsOnly) { $authorArgs += '-CoastMaterialsOnly' }
 if ($MeshesOnly) { $authorArgs += '-CoastMeshesOnly' }
 if ($FollowerOnly) { $authorArgs += '-CoastFollowerOnly' }
+if ($SprayOnly) { $authorArgs += '-CoastSprayOnly' }
+if ($WaterOnly) { $authorArgs += '-CoastWaterOnly' }
 & $ueCmd @authorArgs | Select-String -Pattern 'Error:|Warning:|executed successfully|COMPLETED|COAST_CONTENT_SAVED|Success -'
 if ($LASTEXITCODE -ne 0 -or !(Select-String -LiteralPath $buildLog -SimpleMatch 'COAST_CONTENT_SAVED' -Quiet)) {
     throw "Content generation failed. See $buildLog"

@@ -113,12 +113,19 @@ def pin(left, dest):
         raise RuntimeError('Failed output ' + dest)
 
 
-def shader(label, width, code, x, y, **ports):
+def shader(label, width, code, x, y, extra=None, **ports):
     ins = [set_props(u.CustomInput(), input_name=k) for k in ports]
-    out = getattr(u.CustomMaterialOutputType,'CMOT_FLOAT'+str(width))
-    n = node('Custom', x, y, description=label, inputs=ins, output_type=out, code=code)
+    def dtype(dim):
+        return getattr(u.CustomMaterialOutputType,'CMOT_FLOAT'+str(dim))
+    outputs = [set_props(u.CustomOutput(),output_name=name,output_type=dtype(dim))
+               for name,dim in (extra or {}).items()]
+    n = node('Custom', x, y, description=label, inputs=ins, output_type=dtype(width),
+             additional_outputs=outputs, code=code)
     for key, source in ports.items():
-        link(source,n,key)
+        if isinstance(source,tuple):
+            link(source[0],n,key,source[1])
+        else:
+            link(source,n,key)
     return n
 
 
@@ -142,6 +149,55 @@ def code(name):
     return (root/'Art'/'Shaders'/(name+'.hlsl')).read_text(encoding='utf8')
 
 
+def vertex(kind,y):
+    expr = node(kind,-2210,y)
+    interp = node('VertexInterpolator',-1940,y)
+    link(expr,interp)
+    return interp
+
+
+def water(rest,rest_n,uv,film=None):
+    # The default texture is only a type-compatible placeholder until BeginPlay.
+    data = node('TextureObjectParameter',-2740,1210,parameter_name='ImpactBuffer',
+                texture=textures['MicroHeight'],sampler_type=u.MaterialSamplerType.SAMPLERTYPE_MASKS)
+    count = value('ImpactCount',0.,-2740,1510)
+    layer = shader('Rest-space contact film',4,code('Impact'),-2220,1180,extra={'Splash':4},
+                   Rest=rest,RestN=rest_n,Impacts=data,Count=count)
+    direction = node('VectorParameter',-2220,1670,parameter_name='WaterSunDirection',
+                     default_value=u.LinearColor(.547,-.567,.616,1))
+    energy = node('VectorParameter',-2220,1970,parameter_name='WaterSunEnergy',
+                  default_value=u.LinearColor(3.35,3.15,2.90,1))
+    # On fabric the only water comes from spray deposits.
+    if film is None:
+        film = bead = node('Constant4Vector',-2210,910,constant=u.LinearColor(0,0,0,0))
+    else:
+        bead = (film,'Bead')
+    bed = shader('Water lens and sunlight footprint',4,code('WaterOptics'),-1530,930,
+                 extra={'Radiance':4,'FabricUV':2},Rest=rest,UV=uv,Film=film,Bead=bead,
+                 Coat=layer,Splash=(layer,'Splash'),Eye=node('CameraVectorWS',-2210,580),
+                 SunDirection=direction,SunEnergy=energy,Sky=tex('Horizon',-2220,2260),
+                 Focus=value('WaterFocus',1.,-2220,2620))
+    return layer,bed,energy
+
+
+def coat(rest,uv,optics,base,normal,rough,spec):
+    layer,bed,energy = optics
+    pin(shader('Surface coverage',3,code('CoatColor'),-358,-672,
+               Coat=layer,Color=base,Bed=bed),'BASE_COLOR')
+    pin(shader('Water reflection and focused sunlight',3,
+               'return Light.rgb + Light.a * Sun.rgb * (.56 * Color + .032);',
+               -415,1030,Light=(bed,'Radiance'),Sun=energy,Color=base),'EMISSIVE_COLOR')
+    pin(shader('Surface height gradient',3,code('CoatNormal'),-359,422,
+               Coat=layer,BaseN=normal,Rest=rest,UV=uv),'NORMAL')
+    pin(shader('Deposit roughness',1,
+               'float k=Coat.z; return lerp(R,k<.5?.81:k<1.5?.285:k<2.5?.44:k<3.5?.24:.16,Coat.x);',
+               -320,70,Coat=layer,R=rough),'ROUGHNESS')
+    pin(shader('Deposit specular',1,
+               'return lerp(S,Coat.z<.5?.26:Coat.z<1.5?.31:Coat.z<2.5?.26:Coat.z<3.5?.08:.38,Coat.x);',
+               -320,-182,Coat=layer,S=spec),'SPECULAR')
+    return layer
+
+
 def surface(name):
     global active
     path = surface_path+'/M_'+name
@@ -158,11 +214,6 @@ def surface(name):
             set_props(active, used_with_mesh_deformer=True)
     if name == 'Skin':
         set_props(active, shading_model=u.MaterialShadingModel.MSM_PREINTEGRATED_SKIN)
-        def vertex(kind, y):
-            expr = node(kind,-2210,y)
-            interp = node('VertexInterpolator',-1940,y)
-            link(expr,interp)
-            return interp
         rest = vertex('PreSkinnedPosition',-770)
         rest_n = vertex('PreSkinnedNormal',-566)
         uv = node('TextureCoordinate',-2160,55)
@@ -173,29 +224,58 @@ def surface(name):
         flow = value('Flow',0.,-2160,-125)
         depth = value('WetDarkening',1.,-1390,-680)
         pore = value('PoreStrength',1.,-1450,690)
-        state = shader('Moving water and damp tracks',4,code('Moisture'),-1630,-182,
+        state = shader('Moving water and damp tracks',4,code('Moisture'),-1800,-182,extra={'Bead':4},
                        UV=uv,Amount=wet,Seconds=flow)
+        optics = water(rest,rest_n,uv,state)
         dry = shader('Rest space microstructure',4,code('SkinProjection'),-1190,390,
-                     Rest=rest,RestN=rest_n,UV=uv,HeightMap=micro,PoreScale=pore)
-        pin(shader('Projected skin albedo and absorption',3,code('Complexion'),-829,-843,
-                   Rest=rest,RestN=rest_n,AlbedoMap=albedo,Film=state,WetDarkening=depth),'BASE_COLOR')
-        pin(shader('Surface normal under water',3,code('Relief'),-625,363,Film=state,DryNormal=dry),'NORMAL')
-        pin(shader('Skin to film to drop',1,'return lerp(lerp(Dry.w,.215,Film.z),.098,Film.w);',
-                   -557,24,Film=state,Dry=dry),'ROUGHNESS')
-        pin(shader('Dielectric specular',1,'return lerp(lerp(.34,.30,Film.z),.26,Film.w);',
-                   -813,-205,Film=state),'SPECULAR')
-        pin(shader('Warm scattering',3,'return float3(.286,.099,.054)*(1.-.26*Film.z);',
-                   -838,689,Film=state),'SUBSURFACE_COLOR')
+                      Rest=rest,RestN=rest_n,UV=uv,HeightMap=micro,PoreScale=pore,Bed=optics[1])
+        base = shader('Projected skin albedo and absorption',3,code('Complexion'),-1050,-843,
+                      Rest=rest,RestN=rest_n,AlbedoMap=albedo,Film=state,WetDarkening=depth,Bed=optics[1])
+        n = shader('Surface normal under water',3,code('Relief'),-775,363,Film=state,DryNormal=dry)
+        r = shader('Skin under the film',1,'return lerp(lerp(Dry.w,.215,Film.z),.29,Film.w);',
+                   -798,24,Film=state,Dry=dry)
+        spec = shader('Dielectric specular',1,'return lerp(lerp(.34,.30,Film.z),.07,Film.w);',
+                      -813,-205,Film=state)
+        layer = coat(rest,uv,optics,base,n,r,spec)
+        pin(shader('Warm scattering',3,'return float3(.286,.099,.054)*(1.-.14*Film.z)*(1.-(abs(Coat.z-3.)<.5?.06:.84)*Coat.x);',
+                   -838,689,Film=state,Coat=layer),'SUBSURFACE_COLOR')
         pin(scalar(.86,866),'OPACITY')
         pin(scalar(0.,-398),'METALLIC')
     elif name in ('Swim','Trim'):
-        uv = node('TextureCoordinate',-1350,-210)
+        uv = node('TextureCoordinate',-2160,-210)
+        rest = vertex('PreSkinnedPosition',-760)
+        optics = water(rest,vertex('PreSkinnedNormal',-550),uv)
         cloth = tex('Weave',-1350,70)
         shade = 'float3(.016,.115,.134)' if name=='Swim' else 'float3(.39,.74,.64)'
-        pin(shader('Dyed tricot',3,code('Cloth').replace('DYE_COLOR',shade),-600,-225,UV=uv,Weave=cloth),'BASE_COLOR')
-        pin(shader('Knit relief',3,code('Knit'),-600,125,UV=uv,Weave=cloth),'NORMAL')
-        pin(scalar(.47 if name=='Swim' else .39,0),'ROUGHNESS')
-        pin(scalar(.34,330),'SPECULAR')
+        base = shader('Dyed tricot',3,code('Cloth').replace('DYE_COLOR',shade),-930,-225,UV=(optics[1],'FabricUV'),Weave=cloth)
+        n = shader('Knit relief',3,code('Knit'),-940,125,UV=uv,Weave=cloth)
+        coat(rest,uv,optics,base,n,
+             node('Constant',-985,415,r=.47 if name=='Swim' else .39),node('Constant',-1010,565,r=.34))
+    elif name=='WaterJet':
+        # A thin moving jet only displaces the background by a few pixels.
+        set_props(active,blend_mode=u.BlendMode.BLEND_TRANSLUCENT,two_sided=True,
+                  translucency_lighting_mode=u.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING,
+                  translucency_pass=u.MaterialTranslucencyPass.MTP_AFTER_DOF,
+                  refraction_method=u.RefractionMode.RM_INDEX_OF_REFRACTION)
+        pin(solid(.085,.16,.18,-420),'BASE_COLOR')
+        pin(scalar(.06,-200),'ROUGHNESS')
+        pin(scalar(.26,-20),'SPECULAR')
+        fresnel = node('Fresnel',-821,165,exponent=3.,base_reflect_fraction=.22)
+        pin(fresnel,'OPACITY')
+        pin(shader('Reflected sky on the jet',3,
+                   'float3 env = lerp(float3(.16,.21,.26),float3(.74,1.,1.22),smoothstep(-.82,.44,R.z));\n'
+                   'return env*(.42+F) + float3(.76,.85,.92)*exp(-31.*R.z*R.z);',
+                   -411,372,R=node('ReflectionVectorWS',-840,480),F=fresnel),'EMISSIVE_COLOR')
+        pin(scalar(1.014,650),'REFRACTION')
+    elif name=='Spray':
+        set_props(active,two_sided=True)
+        uv = node('TextureCoordinate',-1340,-260)
+        pin(shader('Airborne material',3,
+                   'float k=UV.x; return k<.5?float3(.62,.42,.19):k<1.5?float3(.113,.041,.016):k<2.5?float3(.79,.89,.91):k<3.5?float3(.24,.57,.76):float3(.92,.751,.485);',
+                   -817,-309,UV=uv),'BASE_COLOR')
+        pin(shader('Spray finish',1,'return UV.x<.5?.84:UV.x<1.5?.293:UV.x<2.5?.42:UV.x<3.5?.088:.2;',
+                   -742,117,UV=uv),'ROUGHNESS')
+        pin(scalar(.36,335),'SPECULAR')
     elif name in features:
         color,rough,spec = features[name]
         pin(solid(*color,-140),'BASE_COLOR')
@@ -234,7 +314,17 @@ def bake():
         return
     follower_only = 'CoastFollowerOnly' in u.SystemLibrary.get_command_line()
     textures = {}
-    keys = ('Dermis','MicroHeight') if follower_only else ('Dermis','MicroHeight','Weave','Sand','Horizon')
+    water_only = 'CoastWaterOnly' in u.SystemLibrary.get_command_line()
+    if water_only or 'CoastSprayOnly' in u.SystemLibrary.get_command_line():
+        textures = {key:assets.load_asset(texture_path+'/T_'+key) for key in ('Dermis','MicroHeight','Weave','Horizon')}
+        materials = {key:surface(key) for key in ('Skin','Swim','Trim','WaterJet')}
+        if water_only:
+            u.log('COAST_CONTENT_SAVED water')
+            return
+        materials['Spray'] = surface('Spray')
+        u.log('COAST_CONTENT_SAVED spray')
+        return
+    keys = ('Dermis','MicroHeight','Horizon') if follower_only else ('Dermis','MicroHeight','Weave','Sand','Horizon')
     for key in keys:
         name = 'T_'+key
         tex_obj = upload(root/'Art'/'Surfaces'/(name+'.png'),texture_path,name)
@@ -258,7 +348,7 @@ def bake():
         if len(stages)!=1 or not stages[0].assemble() or not u.EditorLoadingAndSavingUtils.save_map(world,level):
             raise RuntimeError('Could not update the follower on Beach')
         return
-    materials = {key:surface(key) for key in (*body_slots,'Shore','Horizon')}
+    materials = {key:surface(key) for key in (*body_slots,'Shore','Horizon','Spray','WaterJet')}
     report['materials'] = [m.get_path_name() for m in materials.values()]
     if 'CoastMaterialsOnly' in u.SystemLibrary.get_command_line():
         u.log('COAST_CONTENT_SAVED materials')

@@ -4,7 +4,9 @@
 float3 w = RestN*RestN;
 w *= w;
 w /= max(w.x+w.y+w.z,1.e-5);
-float3 p = Rest/10.8;
+// Sample the pore pattern at the same refracted point as the diffuse map.
+// The surface metric below remains the one of the undeformed skin.
+float3 p = Bed.xyz/10.8;
 float3 detail = float3(
     Texture2DSample(HeightMap,HeightMapSampler,p.yz+float2(.115,.365)).r,
     Texture2DSample(HeightMap,HeightMapSampler,p.xz+float2(.231,.093)).r,

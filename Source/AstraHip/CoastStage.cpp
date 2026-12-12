@@ -1,6 +1,7 @@
 #include "CoastStage.h"
 #include "Astra/PosePanelGPT63Astra.h"
 #include "CoastPose.h"
+#include "Surface/CoastSpray.h"
 #include "Volume/CoastFleshComponent.h"
 #include "Camera/CameraComponent.h"
 #include "ChaosFlesh/ChaosDeformableSolverComponent.h"
@@ -156,6 +157,9 @@ void ACoastStage::BeginPlay()
     ApplySurface();
     RefreshPose();
     bRunning = Tissue->Initialize(Figure);
+    Spray = NewObject<UCoastSpray>(this,TEXT("SurfaceSpray"),RF_Transient);
+    Spray->RegisterComponent();
+    Spray->Initialize(this,Skin);
     Skylight->RecaptureSky();
     if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
     {
@@ -177,12 +181,14 @@ void ACoastStage::BeginPlay()
 void ACoastStage::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+    if (Spray) Spray->SyncLighting();
     if (bPaused) return;
     const float Dt = FMath::Clamp(DeltaSeconds, 0.f, 1.f/15.f);
     Time += Dt;
     ApplyMotion(Dt);
     ApplyView();
     ApplySurface();
+    if (Spray) Spray->Advance(Dt);
 }
 
 void ACoastStage::ApplyMotion(float Dt)
@@ -269,11 +275,17 @@ bool ACoastStage::IsSelected(FName Name) const
     if (Name == TEXT("Guide")) return bGuide;
     if (Name == TEXT("Evolve")) return bEvolve;
     if (Name == TEXT("Pause")) return bPaused;
-    return Name==Pose || (!Direction.IsNone() && Name==Direction);
+    return Name==Pose || (!Direction.IsNone() && Name==Direction) || (Spray && Spray->IsSelected(Name));
 }
 
 void ACoastStage::Action(FName Name)
 {
+    if (Spray)
+    {
+        Spray->Select(Name);
+        if (Name == TEXT("Spray") && !bPaused) Spray->Burst();
+        if (Name == TEXT("Rinse") || Name == TEXT("Reset")) Spray->Clear();
+    }
     for (const FName Choice : Stances)
     {
         if (Name == Choice && Name != Pose)

@@ -2,7 +2,7 @@
 float3 weights = RestN*RestN;
 weights *= weights;
 weights /= max(1.e-6,weights.x+weights.y+weights.z);
-float3 p = Rest/23.;
+float3 p = Bed.xyz/23.;
 float3 a = Texture2DSample(AlbedoMap,AlbedoMapSampler,p.yz+float2(.14,.33)).rgb;
 float3 b = Texture2DSample(AlbedoMap,AlbedoMapSampler,p.xz+float2(.58,.83)).rgb;
 float3 c = Texture2DSample(AlbedoMap,AlbedoMapSampler,p.xy+float2(.62,.04)).rgb;
@@ -17,5 +17,5 @@ float warmth = exp(-dot(cheek,cheek))*smoothstep(2.,6.,Rest.x)
              + .51*exp(-pow(abs((Rest.z-111.7)/2.97),2.))*smoothstep(13.,17.,abs(Rest.y));
 albedo *= 1.+warmth*float3(.041,-.106,-.082);
 // Separate water absorption from specular response. All factors are linear.
-float3 transmission = lerp(float3(1,1,1), float3(.70,.65,.62),saturate(Film.z*WetDarkening));
-return saturate(albedo*transmission*(1.-.075*Film.w));
+float3 transmission = lerp(float3(1,1,1), float3(.85,.82,.795),saturate(Film.z*WetDarkening));
+return saturate(albedo*transmission);

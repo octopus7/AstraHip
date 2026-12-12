@@ -20,6 +20,7 @@ private:
     TWeakObjectPtr<ACoastStage> Stage;
     FVector2D LastPoint = FVector2D::ZeroVector;
     bool bDragging = false;
+    bool bSpraying = false;
 };
 
 UCLASS()
